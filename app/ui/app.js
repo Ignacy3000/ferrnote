@@ -146,6 +146,8 @@ function apply(snap) {
   S.account = snap.account || null;
   document.body.classList.toggle("is-android", S.platform === "android");
   document.body.classList.toggle("calm", !!S.db.settings.reduce_motion);
+  // dźwięki tylko na komputerze
+  SFX.configure(S.platform !== "android" && S.db.settings.ui_sounds !== false, S.db.settings.ui_volume ?? 0.4);
 }
 
 // ───────── nawigacja ─────────
@@ -182,6 +184,7 @@ const VIEWS = {};
 let renderSeq = 0;
 async function go(view, opts = {}) {
   const changed = view !== S.view;
+  if (changed) SFX.view();
   S.view = view;
   moveNavPill();
   await render({ anim: opts.anim ?? changed, transition: opts.transition });
@@ -289,6 +292,7 @@ VIEWS.today = async () => {
     bind: (el) => {
       $$("[data-ack]", el).forEach((b) => b.addEventListener("click", async () => {
         b.closest(".imp").classList.add("leaving");
+        SFX.success();
         apply(await api("ack_day", { id: b.dataset.ack }));
         toast("Odhaczone – przypomni się następnym razem ✦");
         setTimeout(() => render(), 450); refreshSide();
@@ -586,7 +590,7 @@ async function monthView(c) {
     </div>`,
     bind: (el) => {
       c.dir = "";
-      bindSeg(el, "calmode", (v) => { if (v === "year") { c.mode = "year"; c.sel = null; render({ anim: true }); } });
+      bindSeg(el, "calmode", (v) => { if (v === "year") { c.mode = "year"; c.sel = null; SFX.zoomOut(); render({ anim: true }); } });
       el.addEventListener("click", (e) => {
         const b = e.target.closest("[data-cal]");
         if (b) {
@@ -595,6 +599,7 @@ async function monthView(c) {
             c.m += a === "next" ? 1 : -1;
             if (c.m < 0) { c.m = 11; c.y--; } if (c.m > 11) { c.m = 0; c.y++; }
             c.dir = a === "next" ? "slide-l" : "slide-r";
+            SFX.swipe(a === "next" ? 1 : -1);
             render();
           } else if (a === "today") {
             const n = new Date(); c.y = n.getFullYear(); c.m = n.getMonth(); c.sel = todayIso(); c.dir = "slide-l"; render();
@@ -675,10 +680,10 @@ async function yearView(c) {
       bindSeg(el, "calmode", (v) => { if (v === "month") { c.mode = "month"; render({ anim: true }); } });
       el.addEventListener("click", (e) => {
         const y = e.target.closest("[data-y]");
-        if (y) { c.y += Number(y.dataset.y); render(); return; }
+        if (y) { c.y += Number(y.dataset.y); SFX.swipe(Number(y.dataset.y)); render(); return; }
         const mEl = e.target.closest("[data-month]");
         if (mEl) {
-          c.m = Number(mEl.dataset.month); c.mode = "month"; c.sel = null;
+          c.m = Number(mEl.dataset.month); c.mode = "month"; c.sel = null; SFX.zoom();
           render({ anim: true, transition: { before: () => (mEl.style.viewTransitionName = "month-zoom") } });
         }
       });
@@ -995,6 +1000,10 @@ VIEWS.settings = async () => {
         ${rg("snooze_minutes", "Drzemka", "Przycisk „Odłóż” w oknie dzwonka", 1, 60, 1, FMT.snooze_minutes)}
         <div class="row"><div class="lbl"><b>Sprawdź</b><small>Zadzwoni testowe przypomnienie</small></div><button class="btn" id="testAlarm2">${ICON.bell}Testuj</button></div>
       </div>
+      ${android ? "" : `<div class="card" style="--i:3"><h3><span class="dot"></span>Dźwięki interfejsu</h3>
+        ${sw("ui_sounds", "Dźwięki przejść i kliknięć", "Delikatne „szuu” przy przełączaniu i kliknięcia przycisków")}
+        ${rg("ui_volume", "Głośność dźwięków", "Niezależna od dzwonków", 0, 1, 0.05, (v) => `${Math.round(v * 100)}%`)}
+      </div>`}
       <div class="card" style="--i:3"><h3><span class="dot"></span>Ekran Dziś</h3>
         ${sw("today_fact", "Ciekawostka dnia", "Codziennie inna")}
         ${sw("today_names", "Imieniny", "Z Wikipedii, potrzebny internet")}
@@ -1027,13 +1036,14 @@ VIEWS.settings = async () => {
       const save = debounce(async () => { apply(await api("save_settings", { settings: S.db.settings })); }, 250);
       el.addEventListener("change", (e) => {
         const t = e.target.closest("[data-set]");
-        if (t) { S.db.settings[t.dataset.set] = t.checked; document.body.classList.toggle("calm", !!S.db.settings.reduce_motion); save(); toast("Zapisano ustawienia"); }
+        if (t) { S.db.settings[t.dataset.set] = t.checked; document.body.classList.toggle("calm", !!S.db.settings.reduce_motion); SFX.configure(S.platform !== "android" && S.db.settings.ui_sounds !== false, S.db.settings.ui_volume ?? 0.4); save(); toast("Zapisano ustawienia"); }
       });
       $$("[data-range]", el).forEach((r) => {
         const k = r.dataset.range;
         const paint = () => r.style.setProperty("--p", `${((r.value - r.min) / (r.max - r.min)) * 100}%`);
         paint();
-        r.addEventListener("input", () => { const v = Number(r.value); S.db.settings[k] = v; $(`[data-val="${k}"]`, el).textContent = FMT[k](v); paint(); save(); });
+        r.addEventListener("input", () => { const v = Number(r.value); S.db.settings[k] = v; $(`[data-val="${k}"]`, el).textContent = (FMT[k] || ((x) => `${Math.round(x * 100)}%`))(v); paint(); save(); if (k === "ui_volume") SFX.configure(S.db.settings.ui_sounds !== false, v); });
+        if (k === "ui_volume") r.addEventListener("change", () => SFX.pop());
       });
       $("#testAlarm2", el)?.addEventListener("click", () => api("test_alarm"));
       $("#quit", el)?.addEventListener("click", () => api("quit_app"));
@@ -1241,10 +1251,12 @@ function openModal(html, bind, onClose) {
   const root = $("#modal"), dlg = $("#dialog");
   dlg.innerHTML = html;
   modalOnClose = onClose || null;
+  SFX.open();
   requestAnimationFrame(() => root.classList.add("open"));
   bind?.(dlg);
 }
 function closeModal() {
+  if ($("#modal").classList.contains("open")) SFX.close();
   $("#modal").classList.remove("open");
   modalOnClose?.(); modalOnClose = null;
 }
@@ -1260,11 +1272,13 @@ function confirmBox(title, sub, okLabel = "Usuń") {
     root.className = "modal-root"; root.style.zIndex = 85;
     root.innerHTML = `<div class="scrim"></div><div class="dialog" style="width:400px"><h2>${esc(title)}</h2><div style="color:var(--muted)">${esc(sub)}</div><div class="foot"><span class="spacer"></span><button class="btn ghost" data-a="0">Anuluj</button><button class="btn primary" data-a="1">${esc(okLabel)}</button></div></div>`;
     document.body.appendChild(root);
+    SFX.open();
     requestAnimationFrame(() => root.classList.add("open"));
     root.addEventListener("click", (e) => {
       const b = e.target.closest("[data-a]");
       if (!b && !e.target.classList.contains("scrim")) return;
       root.classList.remove("open");
+      SFX.close();
       setTimeout(() => root.remove(), 400);
       res(b?.dataset.a === "1");
     });
@@ -1273,6 +1287,7 @@ function confirmBox(title, sub, okLabel = "Usuń") {
 function toast(msg) {
   const t = document.createElement("div");
   t.className = "toast"; t.innerHTML = `<i></i>${esc(msg)}`;
+  SFX.pop();
   $("#toasts").appendChild(t);
   setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 400); }, 2400);
 }
@@ -1280,6 +1295,16 @@ function shake(el) {
   el.animate([{ transform: "translateX(0)" }, { transform: "translateX(-8px)" }, { transform: "translateX(7px)" }, { transform: "translateX(-4px)" }, { transform: "translateX(0)" }], { duration: 380, easing: "ease-out" });
   el.focus();
 }
+// dźwięki przycisków i przełączników (nawigacja i okienka mają własne)
+document.addEventListener("pointerdown", (e) => {
+  const b = e.target.closest("button, .chip, .cell, .ym, .sw, .occ, .note-card, .rem .body");
+  if (!b || b.closest("[data-nav]") || b.closest(".winbtns") || b.matches("[data-close], [data-cal], [data-y], [data-month]")) return;
+  SFX.click();
+}, true);
+document.addEventListener("change", (e) => {
+  if (e.target.matches(".switch input")) SFX.toggle(e.target.checked);
+}, true);
+
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 
 // ───────── pasek boczny ─────────

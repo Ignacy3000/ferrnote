@@ -122,6 +122,9 @@ pub struct Settings {
     pub today_names: bool,
     pub today_history: bool,
     pub today_quote: bool,
+    /// dźwięki interfejsu (komputer)
+    pub ui_sounds: bool,
+    pub ui_volume: f32,
 }
 
 impl Default for Settings {
@@ -151,6 +154,8 @@ impl Default for Settings {
             today_names: true,
             today_history: true,
             today_quote: true,
+            ui_sounds: true,
+            ui_volume: 0.4,
         }
     }
 }

@@ -716,6 +716,7 @@ fn save_settings(app: AppHandle, st: State<'_, AppState>, settings: Settings) ->
         let mut db = st.db.lock().unwrap();
         let mut s = settings;
         s.volume = s.volume.clamp(0.0, 1.0);
+        s.ui_volume = s.ui_volume.clamp(0.0, 1.0);
         s.ring_seconds = s.ring_seconds.clamp(5, 600);
         s.snooze_minutes = s.snooze_minutes.clamp(1, 240);
         db.settings = s;
