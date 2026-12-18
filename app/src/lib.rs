@@ -731,6 +731,20 @@ fn save_settings(app: AppHandle, st: State<'_, AppState>, settings: Settings) ->
 
 #[cfg(desktop)]
 fn apply_autostart(app: &AppHandle, on: bool) {
+    // Windows: start przez launcher, żeby przy każdym włączeniu komputera sprawdzał aktualizacje
+    #[cfg(windows)]
+    if let Some(l) = launcher_path() {
+        use winreg::enums::HKEY_CURRENT_USER;
+        use winreg::RegKey;
+        if let Ok(k) = RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags("Software\\Microsoft\\Windows\\CurrentVersion\\Run", winreg::enums::KEY_SET_VALUE) {
+            if on {
+                let _ = k.set_value("Ferrnote", &format!("\"{}\" --hidden", l.display()));
+            } else {
+                let _ = k.delete_value("Ferrnote");
+            }
+        }
+        return;
+    }
     let al = app.autolaunch();
     let enabled = al.is_enabled().unwrap_or(false);
     if on {
@@ -1174,7 +1188,9 @@ fn ver(v: &str) -> Vec<u64> {
 /// Android: sprawdź latest.json na GitHubie (pola apk_url / apk_sha256).
 #[tauri::command]
 async fn check_update() -> Result<Option<UpdateInfo>, String> {
-    if !cfg!(target_os = "android") {
+    let android = cfg!(target_os = "android");
+    // komputer: aktualizacje instaluje launcher – bez niego nie ma czym zaktualizować
+    if !android && launcher_path().is_none() {
         return Ok(None);
     }
     let Some(url) = update_url() else { return Ok(None) };
@@ -1182,7 +1198,7 @@ async fn check_update() -> Result<Option<UpdateInfo>, String> {
         let body = ureq::get(url).timeout(Duration::from_secs(10)).call().map_err(|e| e.to_string())?.into_string().map_err(|e| e.to_string())?;
         let v: serde_json::Value = serde_json::from_str(body.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
         let remote = v["version"].as_str().unwrap_or("0");
-        let apk = v["apk_url"].as_str().unwrap_or("");
+        let apk = if android { v["apk_url"].as_str().unwrap_or("") } else { v["url"].as_str().unwrap_or("") };
         let (mut a, mut b) = (ver(remote), ver(VERSION));
         let n = a.len().max(b.len());
         a.resize(n, 0);
@@ -1194,16 +1210,33 @@ async fn check_update() -> Result<Option<UpdateInfo>, String> {
             version: remote.into(),
             notes: v["notes"].as_str().unwrap_or("").into(),
             url: apk.into(),
-            sha256: v["apk_sha256"].as_str().unwrap_or("").into(),
+            sha256: if android { v["apk_sha256"].as_str().unwrap_or("").into() } else { v["sha256"].as_str().unwrap_or("").into() },
         }))
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
+/// FerrnoteLauncher.exe obok aplikacji (instalacja z instalatora).
+fn launcher_path() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let p = std::env::current_exe().ok()?.parent()?.join("FerrnoteLauncher.exe");
+    p.exists().then_some(p)
+}
+
 /// Android: pobierz APK (z postępem), sprawdź sumę i otwórz systemowy instalator.
+/// Komputer: uruchom launcher (pobierze i podmieni Ferrnote.exe) i zamknij aplikację.
 #[tauri::command]
 async fn install_update(app: AppHandle, info: UpdateInfo) -> Result<String, String> {
+    if !cfg!(target_os = "android") {
+        let l = launcher_path().ok_or("Brak launchera – zainstaluj Ferrnote instalatorem")?;
+        std::process::Command::new(&l).spawn().map_err(|e| e.to_string())?;
+        let _ = info;
+        app.exit(0);
+        return Ok("restart".into());
+    }
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     let a = app.clone();
     let path = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf, String> {

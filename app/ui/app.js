@@ -1038,7 +1038,6 @@ VIEWS.settings = async () => {
       $("#testAlarm2", el)?.addEventListener("click", () => api("test_alarm"));
       $("#quit", el)?.addEventListener("click", () => api("quit_app"));
       $("#checkUpd", el)?.addEventListener("click", async () => {
-        if (S.platform !== "android") { toast("Na komputerze aktualizacje instaluje launcher – uruchom Ferrnote ze skrótu"); return; }
         try { const u = await api("check_update"); if (u) { checkUpdate(); toast(`Jest wersja ${u.version}`); } else toast(`Masz najnowszą wersję (${S.version})`); }
         catch (e) { toast("Nie udało się sprawdzić: " + String(e)); }
       });
@@ -1228,6 +1227,7 @@ async function checkUpdate() {
   $("#ubGo").onclick = async () => {
     $("#ubGo").disabled = true; $("#ubGo").textContent = "Pobieram…"; b.classList.add("loading");
     try {
+      if (S.platform !== "android") $("#ubGo").textContent = "Uruchamiam ponownie…";
       const r = await api("install_update", { info: S.update });
       if (r === "permission") toast("Zezwól Ferrnote na instalowanie aplikacji i kliknij jeszcze raz");
       $("#ubGo").textContent = "Aktualizuj"; $("#ubGo").disabled = false; b.classList.remove("loading");
@@ -1323,9 +1323,10 @@ $(".winbtns").addEventListener("click", (e) => {
   await loadLibrus();
   T.event.listen("librus-status", async () => { await loadLibrus(); const c = $("#librusCard"); if (c) { c.innerHTML = librusCardHtml(); bindLibrus(c); } });
   $("#accChip").addEventListener("click", () => go("settings"));
+  checkUpdate();
+  setInterval(checkUpdate, 3 * 3600 * 1000);
   if (S.platform === "android") {
     api("android_setup");
-    checkUpdate();
     let lastUpd = Date.now();
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) return;

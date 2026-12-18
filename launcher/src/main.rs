@@ -198,7 +198,12 @@ fn run(app: AppHandle) {
         return;
     }
     set(&app, "launch", &msg, &detail, Some(1.0));
-    if let Err(e) = Command::new(&exe).current_dir(&dir).spawn() {
+    let mut cmd = Command::new(&exe);
+    cmd.current_dir(&dir);
+    if hidden() {
+        cmd.arg("--hidden");
+    }
+    if let Err(e) = cmd.spawn() {
         set(&app, "error", "Nie udało się uruchomić", &e.to_string(), None);
         return;
     }
@@ -206,6 +211,10 @@ fn run(app: AppHandle) {
     set(&app, "done", &msg, &detail, Some(1.0));
     thread::sleep(Duration::from_millis(520));
     app.exit(0);
+}
+
+fn hidden() -> bool {
+    std::env::args().any(|a| a == "--hidden")
 }
 
 #[tauri::command]
@@ -226,6 +235,12 @@ fn main() {
             ..Default::default()
         })))
         .setup(|app| {
+            // autostart z Windowsem: bez ekranu powitalnego, tylko cicha aktualizacja
+            if hidden() {
+                if let Some(w) = app.get_webview_window("main") {
+                    let _ = w.hide();
+                }
+            }
             let h = app.handle().clone();
             thread::spawn(move || run(h));
             Ok(())
