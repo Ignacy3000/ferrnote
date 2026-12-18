@@ -43,6 +43,58 @@ function describe(r) {
   }
 }
 
+// ───────── święta ─────────
+function easter(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31), day = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(y, month - 1, day);
+}
+const VOIVODESHIPS = ["dolnośląskie", "kujawsko-pomorskie", "lubelskie", "lubuskie", "łódzkie", "małopolskie", "mazowieckie", "opolskie", "podkarpackie", "podlaskie", "pomorskie", "śląskie", "świętokrzyskie", "warmińsko-mazurskie", "wielkopolskie", "zachodniopomorskie"];
+// terminy ferii zimowych ogłoszone przez MEN (rok kalendarzowy -> tury)
+const FERIE = {
+  2026: [["2026-01-19", "2026-02-01", "mazowieckie,pomorskie,podlaskie,świętokrzyskie,warmińsko-mazurskie"], ["2026-02-02", "2026-02-15", "dolnośląskie,kujawsko-pomorskie,łódzkie,zachodniopomorskie,małopolskie,opolskie"], ["2026-02-16", "2026-03-01", "podkarpackie,lubelskie,wielkopolskie,lubuskie,śląskie"]],
+  2027: [["2027-01-18", "2027-01-31", "dolnośląskie,łódzkie,opolskie,podkarpackie,podlaskie,śląskie"], ["2027-02-01", "2027-02-14", "lubelskie,mazowieckie,pomorskie,świętokrzyskie"], ["2027-02-15", "2027-02-28", "kujawsko-pomorskie,lubuskie,małopolskie,warmińsko-mazurskie,wielkopolskie,zachodniopomorskie"]],
+};
+const HOL_CACHE = {};
+function holidaysOfYear(y, voiv) {
+  const key = y + "|" + voiv;
+  if (HOL_CACHE[key]) return HOL_CACHE[key];
+  const out = {};
+  const add = (d, name, kind, extra = {}) => { const k = typeof d === "string" ? d : iso(d); (out[k] ||= []).push({ name, kind, ...extra }); };
+  const md = (m, d) => `${y}-${pad(m)}-${pad(d)}`;
+  const E = easter(y), ed = (n) => addDays(E, n);
+  const range = (from, to, name) => { for (let d = fromIso(from); d <= fromIso(to); d = addDays(d, 1)) add(d, name, "school", { band: true }); };
+  // dni ustawowo wolne
+  [[md(1, 1), "Nowy Rok"], [md(1, 6), "Trzech Króli"], [ed(0), "Wielkanoc"], [ed(1), "Poniedziałek Wielkanocny"], [md(5, 1), "Święto Pracy"], [md(5, 3), "Święto Konstytucji 3 Maja"],
+   [ed(49), "Zielone Świątki"], [ed(60), "Boże Ciało"], [md(8, 15), "Wniebowzięcie NMP"], [md(11, 1), "Wszystkich Świętych"], [md(11, 11), "Święto Niepodległości"],
+   ...(y >= 2025 ? [[md(12, 24), "Wigilia"]] : []), [md(12, 25), "Boże Narodzenie"], [md(12, 26), "Drugi dzień świąt"]].forEach(([d, n]) => add(d, n, "public", { off: true }));
+  // okazje rodzinne
+  [[md(1, 21), "Dzień Babci"], [md(1, 22), "Dzień Dziadka"], [md(5, 26), "Dzień Matki"], [md(6, 1), "Dzień Dziecka"], [md(6, 23), "Dzień Ojca"]].forEach(([d, n]) => add(d, n, "family"));
+  // inne popularne dni
+  [[ed(-52), "Tłusty czwartek"], [md(2, 14), "Walentynki"], [md(3, 8), "Dzień Kobiet"], [md(4, 1), "Prima aprilis"], [md(9, 30), "Dzień Chłopaka"], [md(10, 31), "Halloween"],
+   [md(11, 2), "Zaduszki"], [md(11, 29), "Andrzejki"], [md(12, 6), "Mikołajki"], [md(12, 31), "Sylwester"]].forEach(([d, n]) => add(d, n, "other"));
+  // szkoła
+  add(md(10, 14), "Dzień Nauczyciela", "school");
+  let start = new Date(y, 8, 1);
+  if (start.getDay() === 5 || start.getDay() === 6) start = addDays(start, 8 - start.getDay()); // pt/sob -> poniedziałek
+  add(start, "Początek roku szkolnego", "school");
+  let end = new Date(y, 5, 21);
+  while (end.getDay() !== 5) end = addDays(end, 1); // pierwszy piątek po 20 czerwca
+  add(end, "Koniec roku szkolnego", "school");
+  range(iso(addDays(end, 1)), md(8, 31), "Wakacje");
+  range(md(12, 23), md(12, 31), "Przerwa świąteczna");
+  range(iso(ed(-3)), iso(ed(2)), "Przerwa wielkanocna");
+  for (const [from, to, list] of FERIE[y] || []) if (list.split(",").includes(voiv)) range(from, to, "Ferie zimowe");
+  return (HOL_CACHE[key] = out);
+}
+function holidaysOn(k) {
+  const s = (S.db && S.db.settings) || {};
+  const on = { public: s.hol_public !== false, family: s.hol_family !== false, other: s.hol_other !== false, school: s.hol_school !== false };
+  return (holidaysOfYear(Number(k.slice(0, 4)), s.voivodeship || "mazowieckie")[k] || []).filter((h) => on[h.kind]);
+}
+
 // ───────── ikony ─────────
 const I = (p, extra = "") => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ${extra}>${p}</svg>`;
 const ICON = {
@@ -197,6 +249,7 @@ VIEWS.today = async () => {
         <div class="greet">${greeting()} ✦</div>
         <h1>${cap(DAYS[d.getDay()])}</h1>
         <div class="date">${longDate(d)} · ${dayOfYear(d)}. dzień roku</div>
+        ${holidaysOn(t).filter((h) => !h.band).length ? `<div class="hol-today">${holidaysOn(t).filter((h) => !h.band).map((h) => `<span class="${h.off ? "off" : ""}">✦ ${esc(h.name)}</span>`).join("")}</div>` : ""}
       </div>
       <div class="clock" id="clock">${clockHtml()}</div>
     </div>
@@ -383,9 +436,13 @@ async function monthView(c) {
       ...sch.map((x) => ({ title: (x.kind === "exam" ? "📝 " : "📘 ") + (x.subject || x.title), color: KIND[x.kind]?.color, tip: `${KIND[x.kind]?.label}: ${x.subject} ${x.title}` })),
       ...list.map((o) => ({ title: o.title, color: o.color, tip: `${o.time} · ${o.title}` })),
     ];
-    const cls = ["cell", d.getMonth() !== c.m && "out", k === t && "today", k === c.sel && "sel", (d.getDay() === 0 || d.getDay() === 6) && "weekend"].filter(Boolean).join(" ");
-    cells += `<div class="${cls}" data-day="${k}">
+    const hols = holidaysOn(k);
+    const named = hols.filter((h) => !h.band);
+    const band = hols.find((h) => h.band);
+    const cls = ["cell", d.getMonth() !== c.m && "out", k === t && "today", k === c.sel && "sel", (d.getDay() === 0 || d.getDay() === 6) && "weekend", hols.some((h) => h.off) && "holiday", band && "band"].filter(Boolean).join(" ");
+    cells += `<div class="${cls}" data-day="${k}" ${band ? `title="${esc(band.name)}"` : ""}>
       <span class="n">${d.getDate()}</span>
+      ${named.length ? `<span class="hol ${named[0].off ? "off" : ""}" title="${esc(named.map((h) => h.name).join(", "))}">${esc(named[0].name)}</span>` : band && d.getDay() === 1 ? `<span class="hol band-l">${esc(band.name)}</span>` : ""}
       ${S.db.days[k] ? `<span class="note-mark" title="Notatka"></span>` : ""}
       ${evs.slice(0, 2).map((o) => `<span class="ev" title="${esc(o.tip)}" style="${o.color ? `--c:${o.color}` : ""}">${esc(o.title)}</span>`).join("")}
       ${evs.length > 2 ? `<span class="more">+${evs.length - 2} więcej</span>` : ""}
@@ -446,7 +503,8 @@ async function dayPanel(k, list) {
   const d = fromIso(k);
   return `<aside class="card day-panel">
     <div style="display:flex;align-items:flex-start;gap:8px">
-      <div style="flex:1"><h2>${d.getDate()} ${MONTHS_GEN[d.getMonth()]}</h2><div class="sub">${cap(DAYS[d.getDay()])}, ${d.getFullYear()} · ${rel(k)}</div></div>
+      <div style="flex:1"><h2>${d.getDate()} ${MONTHS_GEN[d.getMonth()]}</h2><div class="sub">${cap(DAYS[d.getDay()])}, ${d.getFullYear()} · ${rel(k)}</div>
+      ${holidaysOn(k).length ? `<div class="hol-today" style="margin-top:6px">${holidaysOn(k).map((h) => `<span class="${h.off ? "off" : ""}">✦ ${esc(h.name)}</span>`).join("")}</div>` : ""}</div>
       <button class="btn ghost icon-btn" data-cal="close-day" title="Zamknij">✕</button>
     </div>
     <h3><span class="dot"></span>Notatka dnia <span class="act saved" id="panelSaved"></span></h3>
@@ -476,7 +534,8 @@ async function yearView(c) {
       const k = `${c.y}-${pad(m + 1)}-${pad(d)}`;
       const h = has.has(k);
       if (h) count++;
-      cells += `<i class="${[h && "h", S.db.days[k] && "nt", k === t && "td"].filter(Boolean).join(" ")}">${d}</i>`;
+      const hd = holidaysOn(k);
+      cells += `<i class="${[h && "h", S.db.days[k] && "nt", k === t && "td", hd.some((x) => x.off) && "hd", hd.some((x) => x.band) && "bd"].filter(Boolean).join(" ")}" ${hd.length ? `title="${esc(hd.map((x) => x.name).join(", "))}"` : ""}>${d}</i>`;
     }
     const cur = c.y === now.getFullYear() && m === now.getMonth();
     months += `<div class="ym ${cur ? "cur" : ""}" data-month="${m}" style="--i:${m}">
@@ -815,6 +874,14 @@ VIEWS.settings = async () => {
         ${rg("snooze_minutes", "Drzemka", "Przycisk „Odłóż” w oknie dzwonka", 1, 60, 1, FMT.snooze_minutes)}
         <div class="row"><div class="lbl"><b>Sprawdź</b><small>Zadzwoni testowe przypomnienie</small></div><button class="btn" id="testAlarm2">${ICON.bell}Testuj</button></div>
       </div>
+      <div class="card" style="--i:3"><h3><span class="dot" style="background:#e11d48"></span>Święta w kalendarzu</h3>
+        ${sw("hol_public", "Dni wolne od pracy", "Wielkanoc, Boże Narodzenie, Wigilia, 11 listopada… – na czerwono")}
+        ${sw("hol_family", "Okazje rodzinne", "Dzień Matki, Ojca, Babci, Dziadka, Dziecka")}
+        ${sw("hol_other", "Inne popularne dni", "Walentynki, Tłusty czwartek, Andrzejki, Mikołajki, Sylwester…")}
+        ${sw("hol_school", "Szkolne", "Ferie, przerwy świąteczne, wakacje, początek i koniec roku")}
+        <div class="row"><div class="lbl"><b>Województwo</b><small>Od niego zależą terminy ferii</small></div>
+          <select class="input" id="voiv" style="width:200px">${VOIVODESHIPS.map((v) => `<option ${v === (s.voivodeship || "mazowieckie") ? "selected" : ""}>${v}</option>`).join("")}</select></div>
+      </div>
       <div class="card about" style="--i:3;grid-column:1/-1;display:flex;align-items:center;gap:18px">
         <img src="logo.png" style="width:56px;height:56px;border-radius:14px;box-shadow:var(--glow)">
         <div style="flex:1"><b style="font:700 18px var(--display)">Ferrnote ${esc(S.version)}</b><div class="sub" style="color:var(--muted)">Notatki, kalendarz roku, coroczne przypomnienia i dzwonki. Napisane w Rust.</div></div>
@@ -839,6 +906,7 @@ VIEWS.settings = async () => {
       bindGoogle(el);
       bindLibrus(el);
       $("#toSounds", el)?.addEventListener("click", () => go("sounds"));
+      $("#voiv", el)?.addEventListener("change", async (e) => { S.db.settings.voivodeship = e.target.value; apply(await api("save_settings", { settings: S.db.settings })); toast("Zapisano województwo"); });
     },
   };
 };

@@ -38,6 +38,10 @@ Każda osoba ma własne konto, a każde konto ma własne notatki, przypomnienia,
 
 W Ustawieniach → Librus wpisz login i hasło do Librusa Synergia. Ferrnote pobiera co 3 godziny sprawdziany i kartkówki, zadania domowe oraz plan lekcji na ten i przyszły tydzień. Pokazuje je w widoku **Szkoła**, w kalendarzu i na ekranie Dziś, a dzień wcześniej (domyślnie o 18:00) przypomina o sprawdzianach i zadaniach na jutro. Hasło zostaje na urządzeniu, w folderze konta. Integracja korzysta z nieoficjalnego API, więc gdy Librus coś zmieni, może wymagać poprawki.
 
+## Święta
+
+Kalendarz pokazuje dni wolne od pracy na czerwono (z Wigilią), okazje rodzinne, popularne dni (np. Walentynki, Tłusty czwartek, Andrzejki) oraz kalendarz szkolny: ferie zimowe dla wybranego województwa, przerwy świąteczne, wakacje, początek i koniec roku. Każdą grupę wyłączysz w Ustawieniach → Święta w kalendarzu. Terminy ferii są wpisane na lata 2026 i 2027 (tabela `FERIE` w `app/ui/app.js`), pozostałe daty Ferrnote liczy sam.
+
 ## Ciche przypomnienia
 
 Każde przypomnienie ma przełącznik **Dzwonek**. Wyłączony oznacza zwykłe powiadomienie bez dźwięku. Nowe przypomnienia są domyślnie ciche.

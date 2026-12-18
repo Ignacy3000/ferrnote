@@ -99,6 +99,12 @@ pub struct Settings {
     pub school_remind: bool,
     pub school_remind_time: String,
     pub school_ring: bool,
+    /// święta w kalendarzu
+    pub hol_public: bool,
+    pub hol_family: bool,
+    pub hol_other: bool,
+    pub hol_school: bool,
+    pub voivodeship: String,
 }
 
 impl Default for Settings {
@@ -115,6 +121,11 @@ impl Default for Settings {
             school_remind: true,
             school_remind_time: "18:00".into(),
             school_ring: false,
+            hol_public: true,
+            hol_family: true,
+            hol_other: true,
+            hol_school: true,
+            voivodeship: "mazowieckie".into(),
         }
     }
 }
