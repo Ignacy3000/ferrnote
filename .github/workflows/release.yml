@@ -43,7 +43,10 @@ jobs:
           [IO.File]::WriteAllText("$PWD/dist/stage/version.txt", $v)
           $cfg = @{ update_url = $env:FERRNOTE_UPDATE_URL } | ConvertTo-Json
           [IO.File]::WriteAllText("$PWD/dist/stage/launcher.json", $cfg)
-          & "C:\Program Files (x86)\NSIS\makensis.exe" "-DVERSION=$v" installer/ferrnote.nsi
+          $mk = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Test-Path $mk)) { choco install nsis -y --no-progress | Out-Null }
+          & $mk "-DVERSION=$v" installer/ferrnote.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
           Copy-Item dist/stage/Ferrnote.exe dist/Ferrnote.exe
       - uses: actions/upload-artifact@v4
         with:
