@@ -107,6 +107,7 @@ const ICON = {
   plus: I('<path d="M12 5v14M5 12h14"/>'),
   left: I('<path d="M15 18l-6-6 6-6"/>'),
   right: I('<path d="M9 18l6-6-6-6"/>'),
+  cut: I('<circle cx="6" cy="6" r="2.6"/><circle cx="6" cy="18" r="2.6"/><path d="M8.2 7.6L20 18M8.2 16.4L20 6"/>'),
   edit: I('<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/>'),
   trash: I('<path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13"/>'),
   play: I('<path d="M8 5.5v13l10-6.5z" fill="currentColor"/>'),
@@ -826,7 +827,7 @@ function editReminder(r, date) {
   const isNew = !r;
   const now = new Date();
   const nextHour = `${pad((now.getHours() + 1) % 24)}:00`;
-  const m = r ? { ...r } : { id: "", title: "", note: "", date: date || todayIso(), time: nextHour, repeat: "none", sound: "", enabled: true, ring: false, important: null, ack: "", emoji: "", color: COLORS[0] };
+  const m = r ? { ...r } : { id: "", title: "", note: "", date: date || todayIso(), time: nextHour, repeat: "none", sound: "", enabled: true, ring: false, important: null, ack: "", emoji: "", volume: null, color: COLORS[0] };
   const sounds = S.db.sounds;
   openModal(`
     <h2>${isNew ? "Nowe przypomnienie" : "Edytuj przypomnienie"}</h2>
@@ -855,6 +856,11 @@ function editReminder(r, date) {
           <select class="input" id="rSound"><option value="">Domyślny (${esc(sounds.find((s) => s.id === S.db.settings.default_sound)?.name || "—")})</option>${sounds.map((s) => `<option value="${s.id}" ${s.id === m.sound ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
           <button class="btn icon-btn" id="rPrev" title="Odsłuchaj" style="--h:42px;width:42px">${ICON.play}</button>
         </div>
+        ${S.platform === "android" ? "" : `<div class="vol-row">
+          <label class="chk"><input type="checkbox" id="rVolOwn" ${m.volume != null ? "checked" : ""}> Własna głośność</label>
+          <input class="range" type="range" min="0.05" max="1" step="0.05" id="rVol" value="${m.volume ?? S.db.settings.volume}" ${m.volume != null ? "" : "disabled"}>
+          <span class="val" id="rVolVal">${Math.round((m.volume ?? S.db.settings.volume) * 100)}%</span>
+        </div>`}
       </div>
       <div class="field"><label>Notatka</label><textarea class="input textarea" id="rNote" style="min-height:80px" placeholder="Szczegóły (opcjonalnie)">${esc(m.note)}</textarea></div>
       <div class="field"><label>Kolor</label><div class="swatches">${COLORS.map((c) => `<span class="sw ${c === m.color ? "on" : ""}" data-c="${c}" style="background:${c}"></span>`).join("")}</div></div>
@@ -893,7 +899,14 @@ function editReminder(r, date) {
         m.color = s.dataset.c; $$(".sw", dlg).forEach((x) => x.classList.toggle("on", x === s));
         if (!m.emoji) $("#rEmoBtn", dlg).innerHTML = `<span class="cbar-mini" style="background:${m.color}"></span>`;
       });
-      $("#rPrev", dlg).addEventListener("click", () => api("preview_sound", { id: $("#rSound", dlg).value }));
+      const vol = () => ($("#rVolOwn", dlg)?.checked ? Number($("#rVol", dlg).value) : null);
+      $("#rPrev", dlg).addEventListener("click", () => api("preview_sound", { id: $("#rSound", dlg).value, volume: vol() }));
+      $("#rVolOwn", dlg)?.addEventListener("change", (e) => {
+        $("#rVol", dlg).disabled = !e.target.checked;
+        if (!e.target.checked) { $("#rVol", dlg).value = S.db.settings.volume; $("#rVolVal", dlg).textContent = `${Math.round(S.db.settings.volume * 100)}%`; }
+      });
+      $("#rVol", dlg)?.addEventListener("input", (e) => { $("#rVolVal", dlg).textContent = `${Math.round(e.target.value * 100)}%`; });
+      $("#rVol", dlg)?.addEventListener("change", () => api("preview_sound", { id: $("#rSound", dlg).value, volume: vol() }));
       $("#rRing", dlg).addEventListener("change", (e) => {
         m.ring = e.target.checked;
         $("#rSoundField", dlg).style.display = m.ring ? "" : "none";
@@ -908,6 +921,7 @@ function editReminder(r, date) {
         m.title = $("#rTitle", dlg).value.trim(); m.date = $("#rDate", dlg).value; m.time = $("#rTime", dlg).value;
         m.note = $("#rNote", dlg).value; m.sound = $("#rSound", dlg).value;
         m.important = $("#rImp", dlg).checked;
+        if (S.platform !== "android") m.volume = vol();
         if (!m.title) { shake($("#rTitle", dlg)); return; }
         try {
           apply(await api("save_reminder", { reminder: m }));
@@ -1001,9 +1015,10 @@ VIEWS.sounds = async () => {
       ${S.platform === "android" ? "" : `<button class="btn primary" id="importSnd">${ICON.upload}Dodaj własny</button>`}
     </div>
     <div class="sounds stagger">
-      ${S.db.sounds.filter((s) => S.platform !== "android" || s.builtin).map((s, i) => `<div class="card snd ${S.playing === s.id ? "playing" : ""}" data-snd="${s.id}" style="--i:${i}">
+      ${S.db.sounds.filter((s) => S.platform !== "android" || s.builtin).map((s, i) => `<div class="card snd ${s.builtin ? "" : "own"} ${S.playing === s.id ? "playing" : ""}" data-snd="${s.id}" style="--i:${i}">
         <button class="play" data-play="${s.id}" title="Odsłuchaj">${ICON.play}<span class="eq"><i></i><i></i><i></i><i></i></span></button>
-        <div class="nm"><b>${esc(s.name)}</b><small>${s.builtin ? "Wbudowany" : "Własny plik"}</small></div>
+        <div class="nm" title="${esc(s.name)}"><b>${esc(s.name)}</b><small>${s.builtin ? "Wbudowany" : sndInfo(s)}</small></div>
+        ${s.builtin ? "" : `<button class="btn ghost icon-btn" data-trim="${s.id}" title="Wybierz fragment i głośność">${ICON.cut}</button>`}
         ${s.id === def ? `<span class="pill">Domyślny</span>` : `<button class="btn ghost icon-btn" data-def="${s.id}" title="Ustaw jako domyślny">${ICON.star}</button>`}
         ${s.builtin ? "" : `<button class="btn ghost icon-btn danger" data-del-snd="${s.id}" title="Usuń">${ICON.trash}</button>`}
       </div>`).join("")}
@@ -1019,6 +1034,8 @@ VIEWS.sounds = async () => {
           $$(".snd").forEach((x) => x.classList.toggle("playing", x.dataset.snd === S.playing));
           return;
         }
+        const tr = e.target.closest("[data-trim]");
+        if (tr) { editSound(tr.dataset.trim); return; }
         const d = e.target.closest("[data-def]");
         if (d) { apply(await api("save_settings", { settings: { ...S.db.settings, default_sound: d.dataset.def } })); toast("Ustawiono domyślny dzwonek"); render(); return; }
         const x = e.target.closest("[data-del-snd]");
@@ -1028,12 +1045,142 @@ VIEWS.sounds = async () => {
       });
       $("#importSnd", el)?.addEventListener("click", async () => {
         const snap = await api("import_sound");
-        if (snap) { apply(snap); toast("Dodano dźwięk ♪"); render(); }
+        if (snap) {
+          apply(snap); render();
+          const last = S.db.sounds[S.db.sounds.length - 1];
+          if (last && !last.builtin) editSound(last.id, true);
+        }
       });
       $("#testAlarm", el).addEventListener("click", () => api("test_alarm"));
     },
   };
 };
+
+// ───────── edytor fragmentu dźwięku ─────────
+const fmtT = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}.${Math.floor((t % 1) * 10)}`;
+function sndInfo(s) {
+  const m = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+  const parts = [];
+  if (s.end > s.start || s.start > 0) parts.push(`${m(s.start)}–${m(s.end > s.start ? s.end : s.duration || 0)}`);
+  else parts.push("Własny plik");
+  if (s.volume != null && s.volume < 0.999) parts.push(`${Math.round(s.volume * 100)}%`);
+  return parts.join(" · ");
+}
+async function editSound(id, fresh = false) {
+  const snd = S.db.sounds.find((x) => x.id === id);
+  if (!snd) return;
+  const st = { start: snd.start || 0, end: snd.end || 0, vol: snd.volume ?? 1, dur: snd.duration || 0, peaks: null, playing: false, t0: 0, raf: 0, timer: 0 };
+  openModal(`
+    <h2>${fresh ? "Nowy dzwonek – wybierz fragment" : "Fragment i głośność"}</h2>
+    <div class="form">
+      <div class="field"><label>Nazwa</label><input class="input" id="sName" value="${esc(snd.name)}"></div>
+      <div class="field"><label>Fragment <small style="color:var(--faint);font-weight:500;text-transform:none;letter-spacing:0">– przeciągnij uchwyty albo zaznacz myszką</small></label>
+        <div class="wave" id="sWave"><canvas></canvas>
+          <div class="wave-sel" id="sSel"><span class="h l" data-h="l"></span><span class="h r" data-h="r"></span></div>
+          <div class="wave-head" id="sHead"></div>
+          <div class="wave-load" id="sLoad">Wczytuję falę dźwięku…</div>
+        </div>
+        <div class="wave-times"><span>Od <b id="sFrom">0:00.0</b></span><span>Długość <b id="sLen">—</b></span><span>Do <b id="sTo">—</b></span></div>
+      </div>
+      <div class="row" style="padding:4px 0;border:0">
+        <button class="btn" id="sPlay">${ICON.play}Odsłuchaj fragment</button>
+        <span class="spacer"></span>
+        <button class="btn ghost sm" id="sAll">Cały utwór</button>
+      </div>
+      <div class="field"><label>Głośność tego dźwięku</label>
+        <div class="vol-row"><input class="range" type="range" min="0.05" max="1" step="0.05" id="sVol" value="${st.vol}"><span class="val" id="sVolVal">${Math.round(st.vol * 100)}%</span></div>
+        <small style="color:var(--faint)">Mnożona przez głośność z ustawień lub przypomnienia. Fragment powtarza się, dopóki nie wyłączysz dzwonka.</small>
+      </div>
+    </div>
+    <div class="foot"><span class="spacer"></span><button class="btn ghost" data-close>Anuluj</button><button class="btn primary" id="sSave">Zapisz</button></div>`,
+  async (dlg) => {
+    const wave = $("#sWave", dlg), cv = $("canvas", wave), sel = $("#sSel", dlg), head = $("#sHead", dlg);
+    const endOf = () => (st.end > st.start ? st.end : st.dur);
+    const css = getComputedStyle(document.documentElement);
+    const draw = () => {
+      const w = wave.clientWidth, h = wave.clientHeight, dpr = window.devicePixelRatio || 1;
+      cv.width = w * dpr; cv.height = h * dpr; cv.style.width = w + "px"; cv.style.height = h + "px";
+      const g = cv.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, w, h);
+      if (!st.peaks) return;
+      const n = st.peaks.length, bw = w / n, a = st.start / st.dur, b = endOf() / st.dur;
+      const on = g.createLinearGradient(0, 0, w, 0);
+      on.addColorStop(0, css.getPropertyValue("--acc2").trim() || "#7c3aed"); on.addColorStop(1, css.getPropertyValue("--acc").trim() || "#e11d48");
+      const off = `rgba(${css.getPropertyValue("--line-rgb").trim() || "200,200,200"}, .28)`;
+      const mx = Math.max(0.05, ...st.peaks);
+      for (let i = 0; i < n; i++) {
+        const v = Math.max(0.04, st.peaks[i] / mx), bh = v * (h - 10), x = i * bw, f = (i + 0.5) / n;
+        g.fillStyle = f >= a && f <= b ? on : off;
+        g.fillRect(x + bw * 0.15, (h - bh) / 2, Math.max(1, bw * 0.7), bh);
+      }
+    };
+    const paint = () => {
+      if (!st.dur) return;
+      const a = (st.start / st.dur) * 100, b = (endOf() / st.dur) * 100;
+      sel.style.left = a + "%"; sel.style.width = Math.max(0.5, b - a) + "%";
+      $("#sFrom", dlg).textContent = fmtT(st.start); $("#sTo", dlg).textContent = fmtT(endOf());
+      $("#sLen", dlg).textContent = `${(endOf() - st.start).toFixed(1)} s`;
+      draw();
+    };
+    const stop = () => {
+      st.playing = false; cancelAnimationFrame(st.raf); clearTimeout(st.timer); head.style.opacity = 0;
+      $("#sPlay", dlg).innerHTML = `${ICON.play}Odsłuchaj fragment`; api("stop_sound");
+    };
+    const play = () => {
+      stop();
+      const len = Math.min(8, endOf() - st.start);
+      api("preview_sound", { id, start: st.start, end: st.start + len, gain: st.vol });
+      st.playing = true; st.t0 = performance.now(); head.style.opacity = 1;
+      $("#sPlay", dlg).innerHTML = `${ICON.stop}Zatrzymaj`;
+      const tick = () => {
+        const t = st.start + (performance.now() - st.t0) / 1000;
+        head.style.left = (t / st.dur) * 100 + "%";
+        if (st.playing) st.raf = requestAnimationFrame(tick);
+      };
+      tick();
+      st.timer = setTimeout(stop, len * 1000 + 150);
+    };
+    $("#sPlay", dlg).addEventListener("click", () => (st.playing ? stop() : play()));
+    $("#sAll", dlg).addEventListener("click", () => { st.start = 0; st.end = 0; paint(); });
+    $("#sVol", dlg).addEventListener("input", (e) => { st.vol = Number(e.target.value); $("#sVolVal", dlg).textContent = `${Math.round(st.vol * 100)}%`; });
+    $("#sVol", dlg).addEventListener("change", () => play());
+    // przeciąganie uchwytów / zaznaczanie
+    const tAt = (ev) => { const r = wave.getBoundingClientRect(); return Math.min(st.dur, Math.max(0, ((ev.clientX - r.left) / r.width) * st.dur)); };
+    let drag = null;
+    wave.addEventListener("pointerdown", (ev) => {
+      if (!st.dur) return;
+      wave.setPointerCapture(ev.pointerId);
+      const t = tAt(ev), hd = ev.target.dataset?.h;
+      if (hd) drag = hd;
+      else if (t > st.start && t < endOf() && ev.target.closest("#sSel")) drag = { move: t, s: st.start, e: endOf() };
+      else { drag = "new"; st.start = t; st.end = t + 0.1; }
+      if (st.playing) stop();
+      paint();
+    });
+    wave.addEventListener("pointermove", (ev) => {
+      if (!drag) return;
+      const t = tAt(ev);
+      if (drag === "l") st.start = Math.min(t, endOf() - 0.3);
+      else if (drag === "r" || drag === "new") { st.end = Math.max(t, st.start + 0.3); }
+      else { const d = t - drag.move, len = drag.e - drag.s; st.start = Math.min(Math.max(0, drag.s + d), st.dur - len); st.end = st.start + len; }
+      paint();
+    });
+    wave.addEventListener("pointerup", () => { if (drag) { drag = null; if (st.end >= st.dur - 0.05) st.end = 0; paint(); play(); } });
+    window.addEventListener("resize", draw);
+    $("#sSave", dlg).addEventListener("click", async () => {
+      try {
+        apply(await api("save_sound", { id, name: $("#sName", dlg).value, start: st.start, end: st.end, volume: st.vol, duration: st.dur }));
+        stop(); closeModal(); toast("Zapisano dzwonek ♪"); render();
+      } catch (e) { toast(String(e)); }
+    });
+    try {
+      const w = await api("sound_wave", { id });
+      st.peaks = w.peaks; st.dur = w.duration || st.dur || 1;
+      if (st.end > st.dur) st.end = 0;
+      if (fresh && !snd.end) { st.start = 0; st.end = Math.min(st.dur, 30); if (st.end >= st.dur) st.end = 0; }
+      $("#sLoad", dlg).remove(); paint();
+    } catch (e) { $("#sLoad", dlg).textContent = String(e); }
+  }, () => api("stop_sound"));
+}
 
 // ───────── Ustawienia ─────────
 VIEWS.settings = async () => {

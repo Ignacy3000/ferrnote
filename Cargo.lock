@@ -1174,7 +1174,7 @@ dependencies = [
 
 [[package]]
 name = "ferrnote"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -1197,7 +1197,7 @@ dependencies = [
 
 [[package]]
 name = "ferrnote-launcher"
-version = "1.8.0"
+version = "1.9.0"
 dependencies = [
  "native-tls",
  "serde",

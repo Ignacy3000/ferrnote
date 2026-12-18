@@ -161,8 +161,9 @@ impl AppState {
         let account = p.known.iter().find(|k| k.id == p.active).cloned();
         Snapshot { db: self.db.lock().unwrap().clone(), version: VERSION, now: fmt_dt(now_naive()), platform: PLATFORM, account }
     }
+    /// Plik dźwięku + fragment + głośność samego dźwięku.
     #[cfg(desktop)]
-    fn sound_path(&self, db: &Db, id: &str) -> Option<PathBuf> {
+    fn sound_clip(&self, db: &Db, id: &str) -> Option<Clip> {
         let id = if id.is_empty() { db.settings.default_sound.as_str() } else { id };
         let s = db
             .sounds
@@ -170,11 +171,11 @@ impl AppState {
             .find(|s| s.id == id)
             .or_else(|| db.sounds.iter().find(|s| s.id == db.settings.default_sound))
             .or_else(|| db.sounds.first())?;
-        Some(self.sounds_dir.join(&s.file))
+        Some(Clip { path: self.sounds_dir.join(&s.file), start: s.start.max(0.0), end: s.end.max(0.0), gain: s.volume.clamp(0.0, 1.0) })
     }
     #[cfg(desktop)]
-    fn play(&self, path: PathBuf, volume: f32, secs: u32, looped: bool) {
-        let _ = self.audio.lock().unwrap().send(AudioCmd::Play { path, volume, secs, looped });
+    fn play(&self, c: Clip, volume: f32, secs: u32, looped: bool) {
+        let _ = self.audio.lock().unwrap().send(AudioCmd::Play { path: c.path, volume: volume * c.gain, secs, looped, start: c.start, end: c.end });
     }
     fn stop_audio(&self, app: &AppHandle) {
         #[cfg(desktop)]
@@ -189,6 +190,66 @@ impl AppState {
 
 /// Na Androidzie dzwonić mogą tylko wbudowane dźwięki.
 #[allow(dead_code)]
+#[cfg(desktop)]
+struct Clip {
+    path: PathBuf,
+    start: f32,
+    end: f32,
+    gain: f32,
+}
+
+#[derive(Serialize)]
+struct SoundWave {
+    duration: f32,
+    peaks: Vec<f32>,
+}
+
+#[cfg(mobile)]
+fn sound_wave_of(_path: &Path, _buckets: usize) -> Option<SoundWave> {
+    None
+}
+
+/// Dekoduje plik i liczy szczyty głośności w `buckets` przedziałach.
+#[cfg(desktop)]
+fn sound_wave_of(path: &Path, buckets: usize) -> Option<SoundWave> {
+    use rodio::Source;
+    let f = fs::File::open(path).ok()?;
+    let dec = rodio::Decoder::new(std::io::BufReader::new(f)).ok()?;
+    let ch = dec.channels().max(1) as usize;
+    let rate = dec.sample_rate().max(1) as f32;
+    // szczyty w blokach po 1024 próbki, potem zagęszczenie do `buckets`
+    let mut blocks: Vec<f32> = Vec::new();
+    let (mut n, mut mx, mut total) = (0usize, 0f32, 0usize);
+    for smp in dec {
+        let v = (smp as f32 / 32768.0).abs();
+        if v > mx {
+            mx = v;
+        }
+        n += 1;
+        total += 1;
+        if n == 1024 {
+            blocks.push(mx);
+            n = 0;
+            mx = 0.0;
+        }
+    }
+    if n > 0 {
+        blocks.push(mx);
+    }
+    let duration = total as f32 / ch as f32 / rate;
+    let buckets = buckets.max(1);
+    let mut peaks = vec![0f32; buckets];
+    if !blocks.is_empty() {
+        for (i, b) in blocks.iter().enumerate() {
+            let k = (i * buckets / blocks.len()).min(buckets - 1);
+            if *b > peaks[k] {
+                peaks[k] = *b;
+            }
+        }
+    }
+    Some(SoundWave { duration, peaks })
+}
+
 fn builtin_sound(db: &Db, id: &str) -> String {
     let id = if id.is_empty() { db.settings.default_sound.as_str() } else { id };
     if BUILTIN.contains(&id) {
@@ -359,7 +420,7 @@ fn fire(app: &AppHandle, r: &Reminder) {
     let st = app.state::<AppState>();
     let (path, vol, secs, notif) = {
         let db = st.db.lock().unwrap();
-        (st.sound_path(&db, &r.sound), db.settings.volume, db.settings.ring_seconds, db.settings.notifications)
+        (st.sound_clip(&db, &r.sound), r.volume.unwrap_or(db.settings.volume).clamp(0.0, 1.0), db.settings.ring_seconds, db.settings.notifications)
     };
     let body = if r.note.trim().is_empty() { format!("Godzina {}", r.time) } else { r.note.clone() };
     let label = r.label();
@@ -663,7 +724,8 @@ async fn import_sound(app: AppHandle, st: State<'_, AppState>) -> Result<Option<
     fs::copy(&src, st.sounds_dir.join(&file)).map_err(|e| format!("Nie udało się skopiować: {e}"))?;
     {
         let mut db = st.db.lock().unwrap();
-        db.sounds.push(Sound { id, name, file, builtin: false });
+        let duration = sound_wave_of(&st.sounds_dir.join(&file), 1).map(|w| w.duration).unwrap_or(0.0);
+        db.sounds.push(Sound { id, name, file, builtin: false, start: 0.0, end: 0.0, volume: 1.0, duration });
         st.save(&db)?;
     }
     Ok(Some(st.snapshot()))
@@ -686,24 +748,64 @@ fn delete_sound(app: AppHandle, st: State<'_, AppState>, id: String) -> Result<S
     Ok(st.snapshot())
 }
 
+/// Odsłuch: opcjonalnie konkretny fragment i głośność (z edytora, przed zapisem).
 #[tauri::command]
-fn preview_sound(app: AppHandle, st: State<'_, AppState>, id: String) {
+fn preview_sound(app: AppHandle, st: State<'_, AppState>, id: String, start: Option<f32>, end: Option<f32>, gain: Option<f32>, volume: Option<f32>) {
     #[cfg(desktop)]
     {
         let _ = &app;
-        let (path, vol) = {
+        let (clip, vol) = {
             let db = st.db.lock().unwrap();
-            (st.sound_path(&db, &id), db.settings.volume)
+            (st.sound_clip(&db, &id), volume.unwrap_or(db.settings.volume).clamp(0.0, 1.0))
         };
-        if let Some(p) = path {
-            st.play(p, vol, 6, false);
+        if let Some(mut c) = clip {
+            if let Some(v) = start { c.start = v.max(0.0); }
+            if let Some(v) = end { c.end = v.max(0.0); }
+            if let Some(v) = gain { c.gain = v.clamp(0.0, 1.0); }
+            let len = if c.end > c.start { (c.end - c.start).ceil() as u32 } else { 8 };
+            st.play(c, vol, len.clamp(1, 8), false);
         }
     }
+    #[cfg(mobile)]
+    let _ = (start, end, gain, volume);
     #[cfg(mobile)]
     {
         let s = builtin_sound(&st.db.lock().unwrap(), &id);
         app.native().preview_sound(&s);
     }
+}
+
+/// Fala dźwięku do edytora fragmentu.
+#[tauri::command]
+async fn sound_wave(st: State<'_, AppState>, id: String) -> Result<SoundWave, String> {
+    let path = {
+        let db = st.db.lock().unwrap();
+        db.sounds.iter().find(|s| s.id == id).map(|s| st.sounds_dir.join(&s.file))
+    };
+    let path = path.ok_or("Nie ma takiego dźwięku")?;
+    let w = tauri::async_runtime::spawn_blocking(move || sound_wave_of(&path, 600)).await.map_err(|e| e.to_string())?;
+    w.ok_or_else(|| "Nie udało się odczytać pliku".into())
+}
+
+/// Zapis nazwy, fragmentu i głośności własnego dźwięku.
+#[tauri::command]
+fn save_sound(st: State<'_, AppState>, id: String, name: String, start: f32, end: f32, volume: f32, duration: f32) -> Result<Snapshot, String> {
+    {
+        let mut db = st.db.lock().unwrap();
+        let s = db.sounds.iter_mut().find(|s| s.id == id && !s.builtin).ok_or("Nie można edytować tego dźwięku")?;
+        let n = name.trim();
+        if !n.is_empty() {
+            s.name = n.chars().take(60).collect();
+        }
+        s.start = start.max(0.0);
+        s.end = if end > s.start + 0.2 { end } else { 0.0 };
+        s.volume = volume.clamp(0.0, 1.0);
+        if duration > 0.0 {
+            s.duration = duration;
+        }
+        st.save(&db)?;
+    }
+    Ok(st.snapshot())
 }
 
 #[tauri::command]
@@ -1342,7 +1444,7 @@ pub fn run() {
                     fs::write(&p, bytes)?;
                 }
                 if !db.sounds.iter().any(|s| s.id == *id) {
-                    db.sounds.push(Sound { id: id.to_string(), name: name.to_string(), file, builtin: true });
+                    db.sounds.push(Sound { id: id.to_string(), name: name.to_string(), file, builtin: true, start: 0.0, end: 0.0, volume: 1.0, duration: 0.0 });
                 }
             }
             db.sounds.sort_by_key(|s| !s.builtin);
@@ -1448,6 +1550,8 @@ pub fn run() {
             ack_day,
             save_profile,
             save_theme,
+            sound_wave,
+            save_sound,
             day_info,
             import_sound,
             delete_sound,

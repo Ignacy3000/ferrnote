@@ -15,6 +15,9 @@ pub enum AudioCmd {
         volume: f32,
         secs: u32,
         looped: bool,
+        /// fragment w sekundach (end = 0 → do końca)
+        start: f32,
+        end: f32,
     },
     Stop,
 }
@@ -58,7 +61,7 @@ pub fn spawn() -> Sender<AudioCmd> {
                         }
                         deadline = None;
                     }
-                    Some(AudioCmd::Play { path, volume, secs, looped }) => {
+                    Some(AudioCmd::Play { path, volume, secs, looped, start, end }) => {
                         if let Some((_, s)) = current.take() {
                             s.stop();
                         }
@@ -69,10 +72,14 @@ pub fn spawn() -> Sender<AudioCmd> {
                         let Ok(file) = File::open(&path) else { continue };
                         let Ok(dec) = Decoder::new(BufReader::new(file)) else { continue };
                         sink.set_volume(volume.clamp(0.0, 1.0));
+                        let src = dec.skip_duration(Duration::from_secs_f32(start.max(0.0)));
+                        let len = if end > start { Duration::from_secs_f32(end - start) } else { Duration::from_secs(60 * 60) };
+                        // krótkie wejście, żeby nie trzaskało przy cięciu
+                        let src = src.take_duration(len).fade_in(Duration::from_millis(30));
                         if looped {
-                            sink.append(dec.buffered().repeat_infinite());
+                            sink.append(src.buffered().repeat_infinite());
                         } else {
-                            sink.append(dec);
+                            sink.append(src);
                         }
                         current = Some((stream, sink));
                         deadline = Some(Instant::now() + Duration::from_secs(secs.max(1) as u64));

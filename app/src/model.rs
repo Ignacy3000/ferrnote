@@ -62,6 +62,9 @@ pub struct Reminder {
     /// emoji zamiast kolorowej kreski (puste = kreska)
     #[serde(default)]
     pub emoji: String,
+    /// własna głośność dzwonka 0..1 (None = z ustawień)
+    #[serde(default)]
+    pub volume: Option<f32>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -92,6 +95,21 @@ pub struct Sound {
     pub file: String,
     #[serde(default)]
     pub builtin: bool,
+    /// fragment utworu w sekundach (end = 0 → do końca)
+    #[serde(default)]
+    pub start: f32,
+    #[serde(default)]
+    pub end: f32,
+    /// głośność samego dźwięku 0..1 (domyślnie 1)
+    #[serde(default = "one")]
+    pub volume: f32,
+    /// długość całego pliku w sekundach (0 = nieznana)
+    #[serde(default)]
+    pub duration: f32,
+}
+
+fn one() -> f32 {
+    1.0
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
