@@ -31,8 +31,18 @@ class AlarmArg {
 }
 
 @InvokeArg
+class DayArg {
+    var date: String = ""
+    var startMs: Long = 0
+    var id: String = ""
+    var title: String = ""
+    var body: String = ""
+}
+
+@InvokeArg
 class ScheduleArgs {
     var alarms: Array<AlarmArg> = arrayOf()
+    var days: Array<DayArg> = arrayOf()
     var snoozeMinutes: Int = 5
 }
 
@@ -61,6 +71,9 @@ class FerrnotePlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(ScheduleArgs::class.java)
         val items = args.alarms.map { Alarms.Item(it.key, it.id, it.title, it.body, it.atMs, it.sound, it.ring) }
         Alarms.schedule(activity.applicationContext, items, args.snoozeMinutes)
+        val ctx = activity.applicationContext
+        Days.schedule(ctx, args.days.map { Days.Day(it.date, it.startMs, it.id, it.title, it.body) })
+        Days.sync(ctx)
         val r = JSObject()
         r.put("count", items.size)
         invoke.resolve(r)
@@ -89,6 +102,7 @@ class FerrnotePlugin(private val activity: Activity) : Plugin(activity) {
             prefs.edit().putBoolean("asked", true).apply()
         }
         Alarms.ensureChannels(activity.applicationContext)
+        Days.ensureChannels(activity.applicationContext)
         invoke.resolve()
     }
 

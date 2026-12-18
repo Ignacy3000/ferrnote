@@ -20,6 +20,18 @@ pub struct AlarmItem {
     pub ring: bool,
 }
 
+/// „Ważny dzień”: przypominaj przy każdym włączeniu ekranu tego dnia.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct DayItem {
+    pub date: String,
+    /// początek dnia (lokalnie), ms
+    pub start_ms: i64,
+    pub id: String,
+    pub title: String,
+    pub body: String,
+}
+
 pub struct Native<R: Runtime> {
     #[cfg(target_os = "android")]
     handle: PluginHandle<R>,
@@ -31,6 +43,7 @@ pub struct Native<R: Runtime> {
 #[serde(rename_all = "camelCase")]
 struct ScheduleArgs {
     alarms: Vec<AlarmItem>,
+    days: Vec<DayItem>,
     snooze_minutes: u32,
 }
 
@@ -55,11 +68,11 @@ impl<R: Runtime> Native<R> {
         self.handle.run_mobile_plugin::<serde_json::Value>(cmd, args).map_err(|e| e.to_string())
     }
 
-    pub fn schedule(&self, alarms: Vec<AlarmItem>, snooze_minutes: u32) -> Result<(), String> {
+    pub fn schedule(&self, alarms: Vec<AlarmItem>, days: Vec<DayItem>, snooze_minutes: u32) -> Result<(), String> {
         #[cfg(target_os = "android")]
-        self.call("schedule", ScheduleArgs { alarms, snooze_minutes })?;
+        self.call("schedule", ScheduleArgs { alarms, days, snooze_minutes })?;
         #[cfg(not(target_os = "android"))]
-        let _ = ScheduleArgs { alarms, snooze_minutes };
+        let _ = ScheduleArgs { alarms, days, snooze_minutes };
         Ok(())
     }
 

@@ -10,10 +10,21 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <application>
         <receiver android:name="pl.ferrnote.nativebridge.AlarmReceiver" android:exported="false" />
         <receiver android:name="pl.ferrnote.nativebridge.ActionReceiver" android:exported="false" />
+        <receiver android:name="pl.ferrnote.nativebridge.DayReceiver" android:exported="false" />
+        <service
+            android:name="pl.ferrnote.nativebridge.DayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Przypomnienie o ważnym dniu (np. urodzinach) przy każdym włączeniu ekranu, dopóki użytkownik go nie odhaczy" />
+        </service>
         <receiver android:name="pl.ferrnote.nativebridge.BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

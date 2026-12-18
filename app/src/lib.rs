@@ -17,7 +17,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 #[cfg(mobile)]
-use tauri_plugin_ferrnote_native::{AlarmItem as NativeAlarm, NativeExt};
+use tauri_plugin_ferrnote_native::{AlarmItem as NativeAlarm, DayItem as NativeDay, NativeExt};
 use tauri_plugin_opener::OpenerExt;
 
 use librus::Librus;
@@ -64,6 +64,9 @@ pub struct AppState {
     root: PathBuf,
     #[cfg(desktop)]
     school_check: Mutex<chrono::NaiveDateTime>,
+    /// dzień, dla którego pokazano już powiadomienia o ważnych dniach
+    #[cfg(desktop)]
+    day_toast: Mutex<String>,
     sounds_dir: PathBuf,
     #[cfg(desktop)]
     audio: Mutex<std::sync::mpsc::Sender<AudioCmd>>,
@@ -226,7 +229,7 @@ pub(crate) fn after_data_change(app: &AppHandle, local_edit: bool) {
 #[cfg(mobile)]
 fn schedule_native(app: &AppHandle) {
     let st = app.state::<AppState>();
-    let (items, snooze) = {
+    let (items, days, snooze) = {
         let db = st.db.lock().unwrap();
         let now = now_naive();
         let today = now.date();
@@ -267,9 +270,23 @@ fn schedule_native(app: &AppHandle) {
                 ring: db.settings.school_ring,
             });
         }
-        (items, db.settings.snooze_minutes)
+        let days: Vec<NativeDay> = db
+            .important_days(today, today + chrono::Duration::days(45))
+            .into_iter()
+            .filter_map(|(d, r)| {
+                let start = d.and_hms_opt(0, 0, 5)?.and_local_timezone(Local).earliest()?;
+                Some(NativeDay {
+                    date: d.format(DATE_FMT).to_string(),
+                    start_ms: start.timestamp_millis(),
+                    id: r.id.clone(),
+                    title: r.title.clone(),
+                    body: if r.note.trim().is_empty() { "Dziś ważny dzień – otwórz Ferrnote, żeby odhaczyć".into() } else { r.note.clone() },
+                })
+            })
+            .collect();
+        (items, days, db.settings.snooze_minutes)
     };
-    let _ = app.native().schedule(items, snooze);
+    let _ = app.native().schedule(items, days, snooze);
 }
 
 // ───────────────────────── powiadomienia Windows ─────────────────────────
@@ -381,6 +398,22 @@ fn scheduler(app: AppHandle) {
                 }
                 if changed {
                     let _ = st.save(&db);
+                }
+            }
+            // ważne dni: powiadomienie przy starcie i po zmianie daty
+            {
+                let today = now.date();
+                let key = today.format(DATE_FMT).to_string();
+                let mut shown = st.day_toast.lock().unwrap();
+                if *shown != key {
+                    *shown = key;
+                    let list: Vec<(String, String)> = {
+                        let db = st.db.lock().unwrap();
+                        db.important_days(today, today).into_iter().map(|(_, r)| (r.title.clone(), r.note.clone())).collect()
+                    };
+                    for (title, note) in list {
+                        toast(&format!("Dziś: {title}"), if note.trim().is_empty() { "Ważny dzień – odhacz go w Ferrnote" } else { &note });
+                    }
                 }
             }
             let school: Vec<Reminder> = {
@@ -538,6 +571,22 @@ fn delete_reminder(app: AppHandle, st: State<'_, AppState>, id: String) -> Resul
         let mut db = st.db.lock().unwrap();
         db.reminders.retain(|r| r.id != id);
         db.deleted.insert(id, now_ms());
+        st.save(&db)?;
+    }
+    after_data_change(&app, true);
+    Ok(st.snapshot())
+}
+
+/// Odhacz ważny dzień – powiadomienia znikną do następnego razu (np. za rok).
+#[tauri::command]
+fn ack_day(app: AppHandle, st: State<'_, AppState>, id: String) -> Result<Snapshot, String> {
+    {
+        let mut db = st.db.lock().unwrap();
+        let today = Local::now().format(DATE_FMT).to_string();
+        if let Some(r) = db.reminders.iter_mut().find(|r| r.id == id) {
+            r.ack = today;
+            r.updated = now_ms();
+        }
         st.save(&db)?;
     }
     after_data_change(&app, true);
@@ -1124,6 +1173,8 @@ pub fn run() {
                 root: dir.clone(),
                 #[cfg(desktop)]
                 school_check: Mutex::new(now_naive()),
+                #[cfg(desktop)]
+                day_toast: Mutex::new(String::new()),
                 sounds_dir,
                 #[cfg(desktop)]
                 audio: Mutex::new(audio::spawn()),
@@ -1205,6 +1256,7 @@ pub fn run() {
             delete_reminder,
             occurrences,
             next_occurrences,
+            ack_day,
             import_sound,
             delete_sound,
             preview_sound,

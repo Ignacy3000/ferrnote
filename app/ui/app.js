@@ -233,6 +233,7 @@ VIEWS.today = async () => {
   const now = new Date();
   const nowHM = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
   const active = todays.filter((o) => o.enabled);
+  const important = active.map((o) => S.db.reminders.find((r) => r.id === o.id)).filter((r) => r && isImportant(r) && r.ack !== t);
   updateBadges(active.filter((o) => o.time >= nowHM).length);
   const pinned = S.db.notes.filter((n) => n.pinned).sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, 6);
   const upcoming = next.map(([, o]) => o).filter((o) => !(o.date === t));
@@ -253,6 +254,10 @@ VIEWS.today = async () => {
       </div>
       <div class="clock" id="clock">${clockHtml()}</div>
     </div>
+    ${important.length ? `<div class="important stagger">${important.map((r, i) => `<div class="card imp" style="--i:${i};${r.color ? `--c:${r.color}` : ""}">
+        <div class="imp-ico">${r.repeat === "yearly" ? "🎂" : "✦"}</div>
+        <div class="imp-txt"><small>Dziś ważny dzień</small><b>${esc(r.title)}</b>${r.note ? `<span>${esc(r.note)}</span>` : ""}</div>
+        <button class="btn primary" data-ack="${r.id}">Odhacz</button></div>`).join("")}</div>` : ""}
     <div class="today-grid stagger">
       <div class="card" style="--i:0">
         <h3><span class="dot"></span>Notatka na dziś <span class="act saved" id="saved">${S.db.days[t] ? "Zapisane" : ""}</span></h3>
@@ -280,6 +285,12 @@ VIEWS.today = async () => {
       </div>
     </div>`,
     bind: (el) => {
+      $$("[data-ack]", el).forEach((b) => b.addEventListener("click", async () => {
+        b.closest(".imp").classList.add("leaving");
+        apply(await api("ack_day", { id: b.dataset.ack }));
+        toast("Odhaczone – przypomni się następnym razem ✦");
+        setTimeout(() => render(), 450); refreshSide();
+      }));
       bindDayNote($("#dayNote", el), t, $("#saved", el));
       bindCommon(el);
     },
@@ -369,6 +380,8 @@ async function librusRefresh() {
   try { await api("librus_refresh"); await load(); toast("Librus aktualny ✦"); } catch (e) { toast(String(e)); }
   await loadLibrus(); render();
 }
+
+function isImportant(r) { return r.important === null || r.important === undefined ? r.repeat === "yearly" : !!r.important; }
 
 function dayOfYear(d) {
   return Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(d.getFullYear(), 0, 1)) / 864e5) + 1;
@@ -614,7 +627,7 @@ VIEWS.reminders = async () => {
       <span class="cbar"></span>
       <div class="body" data-edit-rem="${r.id}">
         <b>${esc(r.title)}</b>
-        <div class="meta"><span>${describe(r)} · ${esc(r.time)}</span>${snd ? `<span class="tag">♪ ${esc(snd.name)}</span>` : r.ring ? "" : `<span class="tag">🔕 ciche</span>`}${r.note ? `<span>${esc(r.note.slice(0, 60))}</span>` : ""}</div>
+        <div class="meta"><span>${describe(r)} · ${esc(r.time)}</span>${snd ? `<span class="tag">♪ ${esc(snd.name)}</span>` : r.ring ? "" : `<span class="tag">🔕 ciche</span>`}${isImportant(r) ? `<span class="tag">✦ ważny dzień</span>` : ""}${r.note ? `<span>${esc(r.note.slice(0, 60))}</span>` : ""}</div>
       </div>
       <div class="next">${n ? `<b>${rel(n.date)}</b>${n.time}` : r.enabled ? "zakończone" : "wyłączone"}</div>
       <div class="acts">
@@ -670,7 +683,7 @@ function editReminder(r, date) {
   const isNew = !r;
   const now = new Date();
   const nextHour = `${pad((now.getHours() + 1) % 24)}:00`;
-  const m = r ? { ...r } : { id: "", title: "", note: "", date: date || todayIso(), time: nextHour, repeat: "none", sound: "", enabled: true, ring: false, color: COLORS[0] };
+  const m = r ? { ...r } : { id: "", title: "", note: "", date: date || todayIso(), time: nextHour, repeat: "none", sound: "", enabled: true, ring: false, important: null, ack: "", color: COLORS[0] };
   const sounds = S.db.sounds;
   openModal(`
     <h2>${isNew ? "Nowe przypomnienie" : "Edytuj przypomnienie"}</h2>
@@ -683,6 +696,8 @@ function editReminder(r, date) {
       <div class="field"><label>Powtarzanie</label>${segHtml("repeat", [["none", "Raz"], ["daily", "Codziennie"], ["weekly", "Co tydzień"], ["monthly", "Co miesiąc"], ["yearly", "Co rok"]], m.repeat)}</div>
       <div class="row" style="padding:4px 0;border:0"><div class="lbl"><b>Dzwonek</b><small id="rRingSub">${m.ring ? "Zadzwoni i będzie dzwonić, dopóki nie wyłączysz" : "Tylko ciche powiadomienie"}</small></div>
         <label class="switch"><input type="checkbox" id="rRing" ${m.ring ? "checked" : ""}><span></span></label></div>
+      <div class="row" style="padding:4px 0;border:0"><div class="lbl"><b>Ważny dzień</b><small>W ten dzień przypomina przy każdym włączeniu telefonu, aż odhaczysz</small></div>
+        <label class="switch"><input type="checkbox" id="rImp" ${isImportant(m) ? "checked" : ""}><span></span></label></div>
       <div class="field" id="rSoundField" style="${m.ring ? "" : "display:none"}"><label>Melodia</label>
         <div style="display:flex;gap:8px">
           <select class="input" id="rSound"><option value="">Domyślny (${esc(sounds.find((s) => s.id === S.db.settings.default_sound)?.name || "—")})</option>${sounds.map((s) => `<option value="${s.id}" ${s.id === m.sound ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
@@ -699,7 +714,9 @@ function editReminder(r, date) {
       <button class="btn primary" id="rSave">${isNew ? "Dodaj" : "Zapisz"}</button>
     </div>`,
     (dlg) => {
-      bindSeg(dlg, "repeat", (v) => (m.repeat = v));
+      let impTouched = m.important !== null && m.important !== undefined;
+      bindSeg(dlg, "repeat", (v) => { m.repeat = v; if (!impTouched) $("#rImp", dlg).checked = v === "yearly"; });
+      $("#rImp", dlg).addEventListener("change", () => (impTouched = true));
       $(".swatches", dlg).addEventListener("click", (e) => {
         const s = e.target.closest("[data-c]"); if (!s) return;
         m.color = s.dataset.c; $$(".sw", dlg).forEach((x) => x.classList.toggle("on", x === s));
@@ -718,6 +735,7 @@ function editReminder(r, date) {
       $("#rSave", dlg).addEventListener("click", async () => {
         m.title = $("#rTitle", dlg).value.trim(); m.date = $("#rDate", dlg).value; m.time = $("#rTime", dlg).value;
         m.note = $("#rNote", dlg).value; m.sound = $("#rSound", dlg).value;
+        m.important = $("#rImp", dlg).checked;
         if (!m.title) { shake($("#rTitle", dlg)); return; }
         try {
           apply(await api("save_reminder", { reminder: m }));
@@ -885,6 +903,7 @@ VIEWS.settings = async () => {
       <div class="card about" style="--i:3;grid-column:1/-1;display:flex;align-items:center;gap:18px">
         <img src="logo.png" style="width:56px;height:56px;border-radius:14px;box-shadow:var(--glow)">
         <div style="flex:1"><b style="font:700 18px var(--display)">Ferrnote ${esc(S.version)}</b><div class="sub" style="color:var(--muted)">Notatki, kalendarz roku, coroczne przypomnienia i dzwonki. Napisane w Rust.</div></div>
+        <button class="btn" id="checkUpd">Sprawdź aktualizacje</button>
         ${android ? "" : `<button class="btn danger" id="quit">${ICON.power}Zakończ aplikację</button>`}
       </div>
     </div>`,
@@ -902,6 +921,11 @@ VIEWS.settings = async () => {
       });
       $("#testAlarm2", el)?.addEventListener("click", () => api("test_alarm"));
       $("#quit", el)?.addEventListener("click", () => api("quit_app"));
+      $("#checkUpd", el)?.addEventListener("click", async () => {
+        if (S.platform !== "android") { toast("Na komputerze aktualizacje instaluje launcher – uruchom Ferrnote ze skrótu"); return; }
+        try { const u = await api("check_update"); if (u) { checkUpdate(); toast(`Jest wersja ${u.version}`); } else toast(`Masz najnowszą wersję (${S.version})`); }
+        catch (e) { toast("Nie udało się sprawdzić: " + String(e)); }
+      });
       $("#perm", el)?.addEventListener("click", () => api("android_setup", { force: true }));
       bindGoogle(el);
       bindLibrus(el);
@@ -1158,7 +1182,12 @@ $(".winbtns").addEventListener("click", (e) => {
   if (S.platform === "android") {
     api("android_setup");
     checkUpdate();
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) { refresh(); api("sync_now").catch(() => {}); } });
+    let lastUpd = Date.now();
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) return;
+      refresh(); api("sync_now").catch(() => {});
+      if (Date.now() - lastUpd > 20 * 60 * 1000) { lastUpd = Date.now(); checkUpdate(); }
+    });
   }
   window.addEventListener("resize", () => { $$(".seg").forEach(placeThumb); moveNavPill(); });
 })();

@@ -52,6 +52,13 @@ pub struct Reminder {
     /// true = dzwonek, false = ciche powiadomienie
     #[serde(default = "yes")]
     pub ring: bool,
+    /// „Ważny dzień”: przypomina przy każdym włączeniu ekranu, aż odhaczysz.
+    /// None = domyślnie (coroczne są ważne).
+    #[serde(default)]
+    pub important: Option<bool>,
+    /// dzień, w którym odhaczono („YYYY-MM-DD”)
+    #[serde(default)]
+    pub ack: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -291,6 +298,10 @@ impl Reminder {
         }
     }
 
+    pub fn is_important(&self) -> bool {
+        self.important.unwrap_or(self.repeat == Repeat::Yearly)
+    }
+
     /// Ostatnie wystąpienie <= now.
     pub fn last_occurrence(&self, now: NaiveDateTime) -> Option<NaiveDateTime> {
         let t = self.at()?;
@@ -471,6 +482,22 @@ impl Db {
         out
     }
 
+    /// Ważne dni (przypomnienia z „Ważny dzień”) w przedziale dat, bez odhaczonych.
+    pub fn important_days(&self, from: NaiveDate, to: NaiveDate) -> Vec<(NaiveDate, &Reminder)> {
+        let mut out = Vec::new();
+        let mut day = from;
+        while day <= to {
+            let key = day.format(DATE_FMT).to_string();
+            for r in &self.reminders {
+                if r.enabled && r.is_important() && r.ack != key && r.occurs_on(day) {
+                    out.push((day, r));
+                }
+            }
+            day += Duration::days(1);
+        }
+        out
+    }
+
     pub fn occurrences(&self, from: NaiveDate, to: NaiveDate) -> Vec<Occurrence> {
         let mut out = Vec::new();
         if to < from || (to - from).num_days() > 800 {
@@ -625,6 +652,30 @@ mod tests {
         // stare dane bez pola ring dzwonią jak dawniej
         let r: Reminder = serde_json::from_str(r#"{"title":"a","date":"2026-01-01","time":"08:00"}"#).unwrap();
         assert!(r.ring);
+    }
+
+    #[test]
+    fn important_days() {
+        let mut db = Db::default();
+        let mut b = rem("2000-12-20", "08:00", Repeat::Yearly);
+        b.id = "bday".into();
+        let mut w = rem("2026-12-01", "09:00", Repeat::Weekly);
+        w.id = "gym".into();
+        db.reminders = vec![b, w];
+        let d = |s: &str| parse_date(s).unwrap();
+        let ids = |db: &Db, x: &str| db.important_days(d(x), d(x)).iter().map(|(_, r)| r.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&db, "2026-12-20"), vec!["bday"]);
+        db.reminders[0].ack = "2026-12-20".into();
+        assert!(ids(&db, "2026-12-20").is_empty());
+        // za rok znowu aktywne
+        assert_eq!(ids(&db, "2027-12-20"), vec!["bday"]);
+        // zwykłe tylko po włączeniu „Ważny dzień”
+        assert!(ids(&db, "2026-12-22").is_empty());
+        db.reminders[1].important = Some(true);
+        assert_eq!(ids(&db, "2026-12-22"), vec!["gym"]);
+        db.reminders[0].important = Some(false);
+        db.reminders[0].ack.clear();
+        assert!(ids(&db, "2026-12-20").is_empty());
     }
 
     #[test]
