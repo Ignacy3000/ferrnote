@@ -66,7 +66,7 @@ class FerrnotePlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
-    fun requestPermissions(invoke: Invoke) {
+    fun askPermissions(invoke: Invoke) {
         val args = try { invoke.parseArgs(PermArgs::class.java) } catch (e: Exception) { PermArgs() }
         val prefs = activity.getSharedPreferences("ferrnote_perm", 0)
         val askedBefore = prefs.getBoolean("asked", false)

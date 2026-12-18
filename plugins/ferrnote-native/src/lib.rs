@@ -64,7 +64,7 @@ impl<R: Runtime> Native<R> {
     /// force = true otwiera ekrany ustawień nawet, jeśli już raz o nie pytaliśmy.
     pub fn request_permissions(&self, force: bool) {
         #[cfg(target_os = "android")]
-        let _ = self.call("requestPermissions", PermArgs { force });
+        let _ = self.call("askPermissions", PermArgs { force });
         #[cfg(not(target_os = "android"))]
         let _ = PermArgs { force };
     }
