@@ -93,7 +93,7 @@ jobs:
           mkdir -p dist
           APK=$(find app/gen/android/app/build/outputs/apk -name '*release*.apk' | head -1)
           echo "APK: $APK"
-          case "$APK" in *unsigned*) [ "${{ startsWith(github.ref, 'refs/tags/') }}" = "true" ] && { echo "::error::Wydanie wymaga podpisanego APK – dodaj sekrety ANDROID_KEYSTORE_*"; exit 1; } ;; esac
+          if [[ "$APK" == *unsigned* && "${{ startsWith(github.ref, 'refs/tags/') }}" == "true" ]]; then echo "::error::Wydanie wymaga podpisanego APK – dodaj sekrety ANDROID_KEYSTORE_*"; exit 1; fi
           cp "$APK" "dist/Ferrnote-$(cat version.txt).apk"
       - uses: actions/upload-artifact@v4
         with:
