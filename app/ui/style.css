@@ -472,3 +472,30 @@ body.calm .orb { animation: none; }
 .imp-txt small { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: #ffb3cc; font-weight: 800; }
 .imp-txt b { font: 700 19px var(--display); }
 .imp-txt span { color: var(--muted); font-size: 13px; }
+
+/* ───────── profil, zapowiedzi, dzień w pigułce ───────── */
+img.avatar { object-fit: cover; padding: 0; }
+.greet img.avatar.sm, .greet .avatar.sm { width: 26px; height: 26px; vertical-align: -7px; margin-right: 8px; display: inline-block; }
+.avatar.lg { width: 76px; height: 76px; font-size: 30px; }
+.profile-edit { display: flex; align-items: flex-end; gap: 18px; padding: 4px 0 14px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.avatar-btn { position: relative; border: 0; background: none; padding: 0; cursor: pointer; border-radius: 50%; transition: transform .35s var(--spring); }
+.avatar-btn:hover { transform: scale(1.05); }
+.avatar-btn .cam { position: absolute; right: -2px; bottom: -2px; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-solid); border: 1px solid var(--line-2); font-size: 14px; }
+.soon { display: flex; gap: 10px; overflow-x: auto; margin: -6px 0 16px; padding-bottom: 4px; scrollbar-width: none; }
+.soon-item { flex: none; display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 14px; background: linear-gradient(120deg, color-mix(in srgb, var(--c, #8b3dff) 22%, transparent), rgba(34, 18, 42, .7)); border: 1px solid color-mix(in srgb, var(--c, #8b3dff) 35%, transparent); }
+.soon-ico { font-size: 22px; }
+.soon-txt { display: flex; flex-direction: column; line-height: 1.25; }
+.soon-txt b { font: 650 14px var(--display); white-space: nowrap; }
+.soon-txt small { color: var(--muted); font-size: 12px; }
+.daily { grid-row: span 2; }
+.pill-sec { padding: 10px 0; border-bottom: 1px solid var(--line); }
+.pill-sec:last-child { border-bottom: 0; padding-bottom: 0; }
+.pill-sec small { font-size: 11px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+.pill-sec p { margin: 5px 0 0; line-height: 1.55; }
+.pill-sec .muted, .pill-sec p.muted { color: var(--faint); }
+.pill-sec .hist { margin: 6px 0 0; }
+.pill-sec .hist b { color: #ffb3cc; font-family: var(--display); margin-right: 4px; }
+.pill-sec .src { display: block; margin-top: 6px; font-size: 11px; color: var(--faint); }
+.pill-sec.quote p { font-style: italic; font-size: 15px; }
+.pill-sec.quote span { color: var(--muted); font-size: 12.5px; }
+@media (max-width: 760px) { .daily { grid-row: auto; } .profile-edit { flex-wrap: wrap; } }

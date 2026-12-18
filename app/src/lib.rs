@@ -98,6 +98,11 @@ pub struct ProfileInfo {
     email: String,
     #[serde(default)]
     logged_in: bool,
+    #[serde(default)]
+    nick: String,
+    /// miniaturka zdjęcia (data URL)
+    #[serde(default)]
+    thumb: String,
 }
 
 fn profiles_path(root: &Path) -> PathBuf {
@@ -255,6 +260,13 @@ fn schedule_native(app: &AppHandle) {
                 ring: r.ring,
             });
             if items.len() >= 400 {
+                break;
+            }
+        }
+        for (at, key, title, body) in db.heads_up_alarms(now, now + chrono::Duration::days(45)) {
+            let Some(local) = at.and_local_timezone(Local).earliest() else { continue };
+            items.push(NativeAlarm { key, id: "soon".into(), title, body, at_ms: local.timestamp_millis(), sound: builtin_sound(&db, ""), ring: false });
+            if items.len() >= 450 {
                 break;
             }
         }
@@ -419,15 +431,16 @@ fn scheduler(app: AppHandle) {
             let school: Vec<Reminder> = {
                 let mut last = st.school_check.lock().unwrap();
                 let db = st.db.lock().unwrap();
-                let list = db.school_alarms(*last, now);
+                let mut list = db.school_alarms(*last, now);
+                list.extend(db.heads_up_alarms(*last, now).into_iter().map(|(a, k, t, b)| (a, k, t, b)));
                 *last = now;
                 list.into_iter()
                     .map(|(at, key, title, body)| Reminder {
-                        id: key,
+                        id: key.clone(),
                         title,
                         note: body,
                         time: at.format("%H:%M").to_string(),
-                        ring: db.settings.school_ring,
+                        ring: db.settings.school_ring && !key_is_soon(&key),
                         ..Default::default()
                     })
                     .collect()
@@ -823,6 +836,127 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
+#[allow(dead_code)]
+fn key_is_soon(k: &str) -> bool {
+    k.starts_with("soon:")
+}
+
+// ───────────────────────── profil ─────────────────────────
+
+/// Zapisz nick i zdjęcie – tylko dla zalogowanych. thumb: mała wersja na listę kont.
+#[tauri::command]
+fn save_profile(app: AppHandle, st: State<'_, AppState>, nick: String, avatar: String, thumb: String) -> Result<Snapshot, String> {
+    if !app.state::<Sync>().status().logged_in {
+        return Err("Zaloguj się, żeby ustawić profil".into());
+    }
+    let nick: String = nick.trim().chars().take(32).collect();
+    if avatar.len() > 400_000 {
+        return Err("Zdjęcie jest za duże".into());
+    }
+    {
+        let mut db = st.db.lock().unwrap();
+        db.profile = Profile { nick: nick.clone(), avatar, stamp: now_ms() };
+        st.save(&db)?;
+    }
+    let mut p = read_profiles(&st.root);
+    let active = p.active.clone();
+    if let Some(k) = p.known.iter_mut().find(|k| k.id == active) {
+        k.nick = nick;
+        k.thumb = thumb;
+    }
+    write_profiles(&st.root, &p);
+    after_data_change(&app, true);
+    Ok(st.snapshot())
+}
+
+// ───────────────────────── dzień w pigułce ─────────────────────────
+
+#[derive(Serialize, serde::Deserialize, Clone, Default)]
+struct DayInfo {
+    names: Vec<String>,
+    events: Vec<(String, String)>,
+    world: Vec<(String, String)>,
+    fetched: i64,
+}
+
+/// Imieniny i wydarzenia z polskiej Wikipedii (strona „18 grudnia”), zapamiętywane na 30 dni.
+#[tauri::command]
+async fn day_info(app: AppHandle, month: u32, day: u32) -> Result<DayInfo, String> {
+    let root = app.state::<AppState>().root.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        const MONTHS: [&str; 12] = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"];
+        if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+            return Err("Zła data".to_string());
+        }
+        let dir = root.join("dayinfo");
+        let _ = fs::create_dir_all(&dir);
+        let cache = dir.join(format!("{month:02}-{day:02}.json"));
+        let now = chrono::Utc::now().timestamp();
+        let cached: Option<DayInfo> = fs::read_to_string(&cache).ok().and_then(|s| serde_json::from_str(&s).ok());
+        if let Some(c) = &cached {
+            if now - c.fetched < 30 * 86400 {
+                return Ok(c.clone());
+            }
+        }
+        let title = format!("{day} {}", MONTHS[month as usize - 1]);
+        let url = format!(
+            "https://pl.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exsectionformat=wiki&redirects=1&format=json&formatversion=2&titles={}",
+            title.replace(' ', "%20").replace('ś', "%C5%9B").replace('ź', "%C5%BA")
+        );
+        let res = ureq::get(&url)
+            .set("User-Agent", "Ferrnote/1.5 (https://github.com/Ignacy3000/ferrnote)")
+            .timeout(Duration::from_secs(12))
+            .call();
+        let v: serde_json::Value = match res.map_err(|e| e.to_string()).and_then(|r| r.into_json().map_err(|e| e.to_string())) {
+            Ok(v) => v,
+            Err(e) => return cached.ok_or(format!("Brak połączenia z Wikipedią: {e}")),
+        };
+        let text = v["query"]["pages"][0]["extract"].as_str().unwrap_or("").to_string();
+        let info = parse_day_page(&text, now);
+        let _ = fs::write(&cache, serde_json::to_string(&info).unwrap_or_default());
+        Ok(info)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Parsuje tekst strony dnia z polskiej Wikipedii.
+fn parse_day_page(text: &str, now: i64) -> DayInfo {
+    let mut info = DayInfo { fetched: now, ..Default::default() };
+    let mut section = String::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.starts_with("==") {
+            section = line.trim_matches('=').trim().to_lowercase();
+            continue;
+        }
+        if let Some(i) = line.find("Imieniny obchodzą") {
+            let rest = &line[i + "Imieniny obchodzą".len()..];
+            let rest = rest.trim_start_matches([':', ' ']);
+            info.names = rest
+                .split([',', ';'])
+                .map(|n| n.trim().trim_end_matches('.').trim().to_string())
+                .filter(|n| !n.is_empty() && n.chars().count() < 40)
+                .collect();
+            continue;
+        }
+        // „1918 – opis” (myślnik lub pauza)
+        let parsed = line.split_once(" – ").or_else(|| line.split_once(" — ")).or_else(|| line.split_once(" - "));
+        if let Some((year, what)) = parsed {
+            let y = year.trim();
+            if y.len() <= 4 && y.chars().all(|c| c.is_ascii_digit()) && !what.trim().is_empty() {
+                let entry = (y.to_string(), what.trim().to_string());
+                if section.contains("w polsce") {
+                    info.events.push(entry);
+                } else if section.contains("na świecie") {
+                    info.world.push(entry);
+                }
+            }
+        }
+    }
+    info
+}
+
 // ───────────────────────── konta ─────────────────────────
 
 /// Przełącza aplikację na dane konta `id` ("" = bez konta).
@@ -882,7 +1016,7 @@ fn finish_login(app: &AppHandle, auth: sync::Auth) -> Result<String, String> {
     app.state::<Sync>().save_auth(&auth);
     p = read_profiles(&root);
     p.known.retain(|k| k.id != id);
-    p.known.push(ProfileInfo { id: id.clone(), provider: auth.provider.clone(), email: auth.email.clone(), logged_in: true });
+    p.known.push(ProfileInfo { id: id.clone(), provider: auth.provider.clone(), email: auth.email.clone(), logged_in: true, nick: String::new(), thumb: String::new() });
     p.active = id;
     write_profiles(&root, &p);
     let a = app.clone();
@@ -1257,6 +1391,8 @@ pub fn run() {
             occurrences,
             next_occurrences,
             ack_day,
+            save_profile,
+            day_info,
             import_sound,
             delete_sound,
             preview_sound,
@@ -1298,4 +1434,17 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn day_page() {
+        let t = "18 grudnia – 352. dzień roku.\n\n== Wydarzenia ==\n\n=== W Polsce ===\n1271 – Bolesław Wstydliwy zawarł pokój.\n1970 – Zakończyły się protesty w Gdańsku.\n\n=== Na świecie ===\n1865 – Zniesiono niewolnictwo w USA.\n\n== Urodzili się ==\n1879 – Paul Klee, malarz\n\n== Święta ==\nImieniny obchodzą: Bogusław, Gracjan, Wilibald, Wszemir.\n";
+        let d = super::parse_day_page(t, 1);
+        assert_eq!(d.names, vec!["Bogusław", "Gracjan", "Wilibald", "Wszemir"]);
+        assert_eq!(d.events.len(), 2);
+        assert_eq!(d.events[1].0, "1970");
+        assert_eq!(d.world.len(), 1);
+    }
 }

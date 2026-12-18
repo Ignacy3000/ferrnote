@@ -112,6 +112,16 @@ pub struct Settings {
     pub hol_other: bool,
     pub hol_school: bool,
     pub voivodeship: String,
+    /// zapowiedzi urodzin i okazji
+    pub heads_up_birthdays: bool,
+    pub heads_up_occasions: bool,
+    pub heads_up_days: Vec<u32>,
+    pub heads_up_time: String,
+    /// karty na ekranie Dziś
+    pub today_fact: bool,
+    pub today_names: bool,
+    pub today_history: bool,
+    pub today_quote: bool,
 }
 
 impl Default for Settings {
@@ -133,6 +143,14 @@ impl Default for Settings {
             hol_other: true,
             hol_school: true,
             voivodeship: "mazowieckie".into(),
+            heads_up_birthdays: true,
+            heads_up_occasions: true,
+            heads_up_days: vec![7],
+            heads_up_time: "10:00".into(),
+            today_fact: true,
+            today_names: true,
+            today_history: true,
+            today_quote: true,
         }
     }
 }
@@ -158,6 +176,39 @@ pub struct Db {
     pub deleted: BTreeMap<String, i64>,
     #[serde(default)]
     pub school: School,
+    #[serde(default)]
+    pub profile: Profile,
+}
+
+/// Profil konta: nick i zdjęcie (data URL JPEG), synchronizowany.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Profile {
+    #[serde(default)]
+    pub nick: String,
+    #[serde(default)]
+    pub avatar: String,
+    #[serde(default)]
+    pub stamp: i64,
+}
+
+/// Okazje, przy których warto pomyśleć o prezencie (miesiąc, dzień, nazwa).
+pub const GIFT_OCCASIONS: &[(u32, u32, &str)] = &[
+    (1, 21, "Dzień Babci"),
+    (1, 22, "Dzień Dziadka"),
+    (2, 14, "Walentynki"),
+    (3, 8, "Dzień Kobiet"),
+    (5, 26, "Dzień Matki"),
+    (6, 1, "Dzień Dziecka"),
+    (6, 23, "Dzień Ojca"),
+    (9, 30, "Dzień Chłopaka"),
+    (12, 6, "Mikołajki"),
+    (12, 24, "Wigilia"),
+];
+
+/// Czy przypomnienie wygląda na urodziny/imieniny/rocznicę (po nazwie).
+pub fn is_celebration(title: &str) -> bool {
+    let t = title.to_lowercase();
+    ["urodzin", "imienin", "rocznic", "osiemnastk"].iter().any(|k| t.contains(k))
 }
 
 /// Sprawdzian/kartkówka (kind = "exam") albo zadanie domowe (kind = "homework") z Librusa.
@@ -218,6 +269,8 @@ pub struct SyncDoc {
     pub reminders: Vec<Reminder>,
     #[serde(default)]
     pub deleted: BTreeMap<String, i64>,
+    #[serde(default)]
+    pub profile: Option<Profile>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -397,11 +450,17 @@ impl Db {
             notes,
             reminders,
             deleted: self.deleted.clone(),
+            profile: if self.profile.stamp > 0 { Some(self.profile.clone()) } else { None },
         }
     }
 
     /// Scala dane z innego urządzenia: wygrywa nowsza zmiana, usunięcia są zapamiętywane.
     pub fn merge(&mut self, r: &SyncDoc, now: NaiveDateTime) {
+        if let Some(p) = &r.profile {
+            if p.stamp > self.profile.stamp {
+                self.profile = p.clone();
+            }
+        }
         for (id, t) in &r.deleted {
             let e = self.deleted.entry(id.clone()).or_insert(0);
             if *t > *e {
@@ -491,6 +550,48 @@ impl Db {
             for r in &self.reminders {
                 if r.enabled && r.is_important() && r.ack != key && r.occurs_on(day) {
                     out.push((day, r));
+                }
+            }
+            day += Duration::days(1);
+        }
+        out
+    }
+
+    /// Zapowiedzi: urodziny (po nazwie przypomnienia) i okazje z prezentem, N dni wcześniej.
+    /// Zwraca (kiedy, klucz, tytuł, treść) dla momentów w przedziale (from, to].
+    pub fn heads_up_alarms(&self, from: NaiveDateTime, to: NaiveDateTime) -> Vec<(NaiveDateTime, String, String, String)> {
+        let st = &self.settings;
+        let mut out = Vec::new();
+        let Some(t) = parse_time(&st.heads_up_time) else { return out };
+        let when = |n: u32| match n {
+            1 => "Jutro".to_string(),
+            2 => "Pojutrze".to_string(),
+            7 => "Za tydzień".to_string(),
+            14 => "Za dwa tygodnie".to_string(),
+            n => format!("Za {n} dni"),
+        };
+        let mut day = from.date();
+        while day <= to.date() {
+            let at = day.and_time(t);
+            if at > from && at <= to {
+                for &n in &st.heads_up_days {
+                    if n == 0 {
+                        continue;
+                    }
+                    let target = day + Duration::days(n as i64);
+                    let tkey = target.format(DATE_FMT).to_string();
+                    if st.heads_up_birthdays {
+                        for r in self.reminders.iter().filter(|r| r.enabled && is_celebration(&r.title) && r.occurs_on(target)) {
+                            out.push((at, format!("soon:{}:{}:{}", r.id, tkey, n), format!("{}: {}", when(n), r.title), "Pomyśl o życzeniach i prezencie 🎁".into()));
+                        }
+                    }
+                    if st.heads_up_occasions {
+                        for (m, d, name) in GIFT_OCCASIONS {
+                            if target.month() == *m && target.day() == *d {
+                                out.push((at, format!("soon:{name}:{tkey}:{n}"), format!("{}: {name}", when(n)), "Może warto coś przygotować 🎁".into()));
+                            }
+                        }
+                    }
                 }
             }
             day += Duration::days(1);
@@ -676,6 +777,26 @@ mod tests {
         db.reminders[0].important = Some(false);
         db.reminders[0].ack.clear();
         assert!(ids(&db, "2026-12-20").is_empty());
+    }
+
+    #[test]
+    fn heads_up() {
+        let mut db = Db::default();
+        let mut b = rem("2001-12-25", "08:00", Repeat::Yearly);
+        b.title = "Urodziny Ani".into();
+        db.reminders.push(b);
+        let a = db.heads_up_alarms(dt("2026-12-18T00:00"), dt("2026-12-19T00:00"));
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].0, dt("2026-12-18T10:00"));
+        assert_eq!(a[0].2, "Za tydzień: Urodziny Ani");
+        // okazje: 26 maja – Dzień Matki, tydzień wcześniej 19 maja
+        let m = db.heads_up_alarms(dt("2027-05-19T00:00"), dt("2027-05-20T00:00"));
+        assert!(m.iter().any(|x| x.2 == "Za tydzień: Dzień Matki"));
+        db.settings.heads_up_days = vec![7, 1];
+        let both = db.heads_up_alarms(dt("2026-12-24T00:00"), dt("2026-12-25T00:00"));
+        assert!(both.iter().any(|x| x.2 == "Jutro: Urodziny Ani"));
+        assert!(!is_celebration("Leki"));
+        assert!(is_celebration("ROCZNICA ślubu"));
     }
 
     #[test]

@@ -42,6 +42,14 @@ W Ustawieniach → Librus wpisz login i hasło do Librusa Synergia. Ferrnote pob
 
 Kalendarz pokazuje dni wolne od pracy na czerwono (z Wigilią), okazje rodzinne, popularne dni (np. Walentynki, Tłusty czwartek, Andrzejki) oraz kalendarz szkolny: ferie zimowe dla wybranego województwa, przerwy świąteczne, wakacje, początek i koniec roku. Każdą grupę wyłączysz w Ustawieniach → Święta w kalendarzu. Terminy ferii są wpisane na lata 2026 i 2027 (tabela `FERIE` w `app/ui/app.js`), pozostałe daty Ferrnote liczy sam.
 
+## Ekran Dziś
+
+- **Dzień w pigułce:** ciekawostka i cytat dnia (wbudowane, działają bez internetu), imieniny i „ten dzień w historii” (z polskiej Wikipedii, zapamiętywane na urządzeniu),
+- **Zapowiedzi:** urodziny, imieniny i rocznice (rozpoznawane po nazwie przypomnienia, np. „Urodziny Ani”) oraz okazje z prezentem (Dzień Matki, Walentynki…). Pokazują się na ekranie Dziś i jako ciche powiadomienie N dni wcześniej (Ustawienia → Zapowiedzi),
+- **Profil:** po zalogowaniu możesz ustawić nick i zdjęcie. Synchronizują się między urządzeniami.
+
+Na Androidzie nieodhaczone ważne dni i zapowiedzi pokazują się jako kropka z licznikiem na ikonie Ferrnote.
+
 ## Ważne dni
 
 Przypomnienia coroczne (urodziny, rocznice) i każde inne z włączonym przełącznikiem **Ważny dzień** działają w dniu wydarzenia inaczej niż zwykłe:

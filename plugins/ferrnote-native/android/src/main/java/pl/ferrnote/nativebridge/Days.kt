@@ -32,7 +32,7 @@ import java.util.Locale
 object Days {
     private const val PREFS = "ferrnote_days"
     const val CH_POP = "ferrnote_day_pop"
-    const val CH_SERVICE = "ferrnote_day_service"
+    const val CH_SERVICE = "ferrnote_day_service2"
     const val ACTION_DAY = "pl.ferrnote.DAY"
     const val SERVICE_NOTIF_ID = 0x4E0D
     const val POP_NOTIF_ID = 0x4E0E
@@ -71,10 +71,13 @@ object Days {
             nm.createNotificationChannel(ch)
         }
         if (nm.getNotificationChannel(CH_SERVICE) == null) {
-            val ch = NotificationChannel(CH_SERVICE, "Ważny dzień – w tle", NotificationManager.IMPORTANCE_MIN)
-            ch.description = "Pozwala Ferrnote zauważyć włączenie ekranu"
+            // stary kanał bez licznika na ikonie
+            nm.deleteNotificationChannel("ferrnote_day_service")
+            val ch = NotificationChannel(CH_SERVICE, "Ważny dzień", NotificationManager.IMPORTANCE_LOW)
+            ch.description = "Przypomina o ważnym dniu i pokazuje licznik na ikonie Ferrnote"
             ch.setSound(null, null)
-            ch.setShowBadge(false)
+            ch.enableVibration(false)
+            ch.setShowBadge(true)
             nm.createNotificationChannel(ch)
         }
     }
@@ -178,13 +181,16 @@ object Days {
 
     fun serviceNotification(ctx: Context): Notification {
         ensureChannels(ctx)
-        val (title, _) = summary(forToday(ctx))
+        val todays = forToday(ctx)
+        val (title, _) = summary(todays)
         return NotificationCompat.Builder(ctx, CH_SERVICE)
+            .setNumber(todays.size)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             .setSmallIcon(R.drawable.ic_ferrnote_bell)
             .setColor(0xFF8B3DFF.toInt())
             .setContentTitle(title)
             .setContentText("Otwórz Ferrnote i odhacz, żeby przestało przypominać")
-            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openApp(ctx))
             .setOngoing(true)
             .setSilent(true)

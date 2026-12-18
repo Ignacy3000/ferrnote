@@ -247,7 +247,7 @@ VIEWS.today = async () => {
     html: `
     <div class="today-hero">
       <div>
-        <div class="greet">${greeting()} ✦</div>
+        <div class="greet">${avatarHtml("sm")}${greeting()}${myNick() ? `, ${esc(myNick())}` : ""} ✦</div>
         <h1>${cap(DAYS[d.getDay()])}</h1>
         <div class="date">${longDate(d)} · ${dayOfYear(d)}. dzień roku</div>
         ${holidaysOn(t).filter((h) => !h.band).length ? `<div class="hol-today">${holidaysOn(t).filter((h) => !h.band).map((h) => `<span class="${h.off ? "off" : ""}">✦ ${esc(h.name)}</span>`).join("")}</div>` : ""}
@@ -258,7 +258,9 @@ VIEWS.today = async () => {
         <div class="imp-ico">${r.repeat === "yearly" ? "🎂" : "✦"}</div>
         <div class="imp-txt"><small>Dziś ważny dzień</small><b>${esc(r.title)}</b>${r.note ? `<span>${esc(r.note)}</span>` : ""}</div>
         <button class="btn primary" data-ack="${r.id}">Odhacz</button></div>`).join("")}</div>` : ""}
+    ${soonHtml()}
     <div class="today-grid stagger">
+      ${dailyCardHtml(t)}
       <div class="card" style="--i:0">
         <h3><span class="dot"></span>Notatka na dziś <span class="act saved" id="saved">${S.db.days[t] ? "Zapisane" : ""}</span></h3>
         <textarea class="input textarea day-note" id="dayNote" placeholder="Co dziś ważnego? Plany, myśli, rzeczy do zapamiętania…">${esc(S.db.days[t] || "")}</textarea>
@@ -293,6 +295,7 @@ VIEWS.today = async () => {
       }));
       bindDayNote($("#dayNote", el), t, $("#saved", el));
       bindCommon(el);
+      fillDayInfo(el, t);
     },
   };
 };
@@ -379,6 +382,106 @@ async function librusRefresh() {
   toast("Pobieram z Librusa…");
   try { await api("librus_refresh"); await load(); toast("Librus aktualny ✦"); } catch (e) { toast(String(e)); }
   await loadLibrus(); render();
+}
+
+// ───────── profil ─────────
+function myNick() { return S.account && S.db.profile && S.db.profile.nick ? S.db.profile.nick : ""; }
+function avatarHtml(size = "", fallback = "") {
+  const p = S.db.profile || {};
+  if (S.account && p.avatar) return `<img class="avatar ${size}" src="${p.avatar}" alt="">`;
+  if (!size || size === "sm") return size === "sm" ? "" : `<span class="avatar">${esc((fallback || "?")[0].toUpperCase())}</span>`;
+  return `<span class="avatar ${size}">${esc((fallback || "?")[0].toUpperCase())}</span>`;
+}
+/** Wczytaj zdjęcie, przytnij do kwadratu i zmniejsz (256 px + miniaturka 64 px). */
+function pickAvatar() {
+  return new Promise((res) => {
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.accept = "image/*";
+    inp.onchange = () => {
+      const f = inp.files && inp.files[0];
+      if (!f) return res(null);
+      const url = URL.createObjectURL(f);
+      const img = new Image();
+      img.onload = () => {
+        const crop = (n, q) => {
+          const c = document.createElement("canvas"); c.width = c.height = n;
+          const s = Math.min(img.width, img.height);
+          c.getContext("2d").drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, n, n);
+          return c.toDataURL("image/jpeg", q);
+        };
+        res({ avatar: crop(256, 0.82), thumb: crop(64, 0.75) });
+        URL.revokeObjectURL(url);
+      };
+      img.onerror = () => { toast("Nie udało się wczytać zdjęcia"); res(null); };
+      img.src = url;
+    };
+    inp.click();
+  });
+}
+
+// ───────── zapowiedzi urodzin i okazji ─────────
+const GIFT = [[1, 21, "Dzień Babci"], [1, 22, "Dzień Dziadka"], [2, 14, "Walentynki"], [3, 8, "Dzień Kobiet"], [5, 26, "Dzień Matki"], [6, 1, "Dzień Dziecka"], [6, 23, "Dzień Ojca"], [9, 30, "Dzień Chłopaka"], [12, 6, "Mikołajki"], [12, 24, "Wigilia"]];
+const isCelebration = (t) => /urodzin|imienin|rocznic|osiemnastk/i.test(t || "");
+function upcomingSoon() {
+  const s = S.db.settings, horizon = Math.max(14, ...(s.heads_up_days || [7]));
+  const out = [], today = fromIso(todayIso());
+  for (let n = 1; n <= horizon; n++) {
+    const d = addDays(today, n), k = iso(d);
+    if (s.heads_up_birthdays !== false) for (const r of S.db.reminders) if (r.enabled && isCelebration(r.title) && occursOnJs(r, d)) out.push({ n, k, title: r.title, kind: "bday", color: r.color });
+    if (s.heads_up_occasions !== false) for (const [m, dd, name] of GIFT) if (d.getMonth() + 1 === m && d.getDate() === dd) out.push({ n, k, title: name, kind: "occ" });
+  }
+  return out;
+}
+function occursOnJs(r, d) {
+  const d0 = fromIso(r.date); if (d < d0) return false;
+  const dim = (y, m) => new Date(y, m + 1, 0).getDate();
+  switch (r.repeat) {
+    case "none": return iso(d) === r.date;
+    case "daily": return true;
+    case "weekly": return d.getDay() === d0.getDay();
+    case "monthly": return d.getDate() === Math.min(d0.getDate(), dim(d.getFullYear(), d.getMonth()));
+    case "yearly": {
+      const want = d0.getMonth() === 1 && d0.getDate() === 29 && dim(d.getFullYear(), 1) === 28 ? 28 : d0.getDate();
+      return d.getMonth() === d0.getMonth() && d.getDate() === want;
+    }
+  }
+  return false;
+}
+function soonHtml() {
+  const list = upcomingSoon();
+  if (!list.length) return "";
+  const when = (n) => (n === 1 ? "jutro" : n === 2 ? "pojutrze" : n === 7 ? "za tydzień" : `za ${n} dni`);
+  return `<div class="soon stagger">${list.slice(0, 6).map((x, i) => `<div class="soon-item" style="--i:${i};${x.color ? `--c:${x.color}` : ""}">
+      <span class="soon-ico">${x.kind === "bday" ? "🎂" : "🎁"}</span>
+      <span class="soon-txt"><b>${esc(x.title)}</b><small>${cap(when(x.n))} · ${shortDate(fromIso(x.k))}</small></span></div>`).join("")}</div>`;
+}
+
+// ───────── dzień w pigułce ─────────
+function dailyCardHtml(t) {
+  const s = S.db.settings;
+  const parts = [];
+  if (s.today_fact !== false) parts.push(`<div class="pill-sec"><small>💡 Ciekawostka</small><p>${esc(pickForDay(FACTS, t, 1))}</p></div>`);
+  if (s.today_names !== false) parts.push(`<div class="pill-sec"><small>🎉 Imieniny</small><p id="diNames" class="muted">Sprawdzam…</p></div>`);
+  if (s.today_history !== false) parts.push(`<div class="pill-sec"><small>📜 Ten dzień w historii</small><div id="diHist" class="muted">Sprawdzam…</div></div>`);
+  if (s.today_quote !== false) { const q = pickForDay(QUOTES, t, 7); parts.push(`<div class="pill-sec quote"><small>❝ Cytat dnia</small><p>„${esc(q[0])}”</p><span>— ${esc(q[1])}</span></div>`); }
+  if (!parts.length) return "";
+  return `<div class="card daily" style="--i:0"><h3><span class="dot"></span>Dzień w pigułce</h3>${parts.join("")}</div>`;
+}
+const DAYINFO = {};
+async function fillDayInfo(el, t) {
+  const n = $("#diNames", el), h = $("#diHist", el);
+  if (!n && !h) return;
+  const [y, m, d] = t.split("-").map(Number);
+  let info = DAYINFO[t];
+  if (!info) { try { info = DAYINFO[t] = await api("day_info", { month: m, day: d }); } catch (e) { info = null; } }
+  if (n) { n.textContent = info && info.names.length ? info.names.join(", ") : "Brak danych – sprawdź połączenie z internetem"; n.classList.toggle("muted", !(info && info.names.length)); }
+  if (h) {
+    const pool = info ? [...info.events.map((e) => [...e, "🇵🇱"]), ...info.world.map((e) => [...e, "🌍"])] : [];
+    if (!pool.length) { h.textContent = "Brak danych – sprawdź połączenie z internetem"; return; }
+    const a = pickForDay(info.events.length ? info.events : pool, t, 3), b = info.world.length ? pickForDay(info.world, t, 5) : null;
+    h.classList.remove("muted");
+    h.innerHTML = [a, b].filter(Boolean).map((e) => `<p class="hist"><b>${esc(e[0])}</b> ${esc(e[1])}</p>`).join("") + `<span class="src">Źródło: Wikipedia</span>`;
+  }
 }
 
 function isImportant(r) { return r.important === null || r.important === undefined ? r.repeat === "yearly" : !!r.important; }
@@ -892,6 +995,19 @@ VIEWS.settings = async () => {
         ${rg("snooze_minutes", "Drzemka", "Przycisk „Odłóż” w oknie dzwonka", 1, 60, 1, FMT.snooze_minutes)}
         <div class="row"><div class="lbl"><b>Sprawdź</b><small>Zadzwoni testowe przypomnienie</small></div><button class="btn" id="testAlarm2">${ICON.bell}Testuj</button></div>
       </div>
+      <div class="card" style="--i:3"><h3><span class="dot"></span>Ekran Dziś</h3>
+        ${sw("today_fact", "Ciekawostka dnia", "Codziennie inna")}
+        ${sw("today_names", "Imieniny", "Z Wikipedii, potrzebny internet")}
+        ${sw("today_history", "Ten dzień w historii", "Z Wikipedii, potrzebny internet")}
+        ${sw("today_quote", "Cytat dnia", "")}
+      </div>
+      <div class="card" style="--i:3"><h3><span class="dot"></span>Zapowiedzi</h3>
+        ${sw("heads_up_birthdays", "Urodziny, imieniny, rocznice", "Rozpoznawane po nazwie przypomnienia, np. „Urodziny Ani”")}
+        ${sw("heads_up_occasions", "Okazje z prezentem", "Dzień Matki, Ojca, Babci, Walentynki, Mikołajki…")}
+        <div class="row"><div class="lbl"><b>Ile wcześniej</b><small>Możesz zaznaczyć kilka</small></div>
+          <div class="chips" id="huDays">${[14, 7, 3, 2, 1].map((n) => `<button class="chip ${(s.heads_up_days || [7]).includes(n) ? "on" : ""}" data-hu="${n}">${n === 1 ? "1 dzień" : n === 7 ? "tydzień" : n === 14 ? "2 tygodnie" : n + " dni"}</button>`).join("")}</div></div>
+        <div class="row"><div class="lbl"><b>O której</b><small>Ciche powiadomienie</small></div><input class="input" type="time" id="huTime" value="${esc(s.heads_up_time || "10:00")}" style="width:120px"></div>
+      </div>
       <div class="card" style="--i:3"><h3><span class="dot" style="background:#e11d48"></span>Święta w kalendarzu</h3>
         ${sw("hol_public", "Dni wolne od pracy", "Wielkanoc, Boże Narodzenie, Wigilia, 11 listopada… – na czerwono")}
         ${sw("hol_family", "Okazje rodzinne", "Dzień Matki, Ojca, Babci, Dziadka, Dziecka")}
@@ -930,6 +1046,14 @@ VIEWS.settings = async () => {
       bindGoogle(el);
       bindLibrus(el);
       $("#toSounds", el)?.addEventListener("click", () => go("sounds"));
+      $("#huDays", el)?.addEventListener("click", async (e) => {
+        const b = e.target.closest("[data-hu]"); if (!b) return;
+        b.classList.toggle("on");
+        const days = $$("[data-hu].on", el).map((x) => Number(x.dataset.hu));
+        S.db.settings.heads_up_days = days;
+        apply(await api("save_settings", { settings: S.db.settings })); toast(days.length ? "Zapisano" : "Zapowiedzi wyłączone");
+      });
+      $("#huTime", el)?.addEventListener("change", async (e) => { S.db.settings.heads_up_time = e.target.value || "10:00"; apply(await api("save_settings", { settings: S.db.settings })); toast("Zapisano"); });
       $("#voiv", el)?.addEventListener("change", async (e) => { S.db.settings.voivodeship = e.target.value; apply(await api("save_settings", { settings: S.db.settings })); toast("Zapisano województwo"); });
     },
   };
@@ -951,7 +1075,8 @@ async function afterAccountChange(msg) {
 function paintAccountChip() {
   const el = $("#accChip");
   if (!el) return;
-  el.innerHTML = S.account ? `<span class="avatar xs">${esc(S.account.email[0].toUpperCase())}</span><span>${esc(S.account.email)}</span>` : `<span class="avatar xs">${ICON.user}</span><span>Bez konta · zaloguj się</span>`;
+  const pr = S.db.profile || {};
+  el.innerHTML = S.account ? `${pr.avatar ? `<img class="avatar xs" src="${pr.avatar}" alt="">` : `<span class="avatar xs">${esc((pr.nick || S.account.email)[0].toUpperCase())}</span>`}<span>${esc(pr.nick || S.account.email)}</span>` : `<span class="avatar xs">${ICON.user}</span><span>Bez konta · zaloguj się</span>`;
 }
 function googleCardHtml() {
   const g = S.google, accs = S.accounts;
@@ -960,7 +1085,7 @@ function googleCardHtml() {
   const others = ((accs && accs.known) || []).filter((k) => !S.account || k.id !== S.account.id);
   const othersHtml = others.length || S.account ? `<div class="acc-list">
       ${S.account ? `<div class="acc"><span class="avatar sm">?</span><div class="lbl"><b>Bez konta</b><small>Notatki tylko na tym urządzeniu</small></div><button class="btn sm" data-acc-switch="">Przełącz</button></div>` : ""}
-      ${others.map((k) => `<div class="acc"><span class="avatar sm">${esc((k.email || "?")[0].toUpperCase())}</span><div class="lbl"><b>${esc(k.email)}</b><small>${k.provider === "google" ? "Google" : "E-mail"}${k.logged_in ? "" : " · wylogowane"}</small></div>
+      ${others.map((k) => `<div class="acc">${k.thumb ? `<img class="avatar sm" src="${k.thumb}" alt="">` : `<span class="avatar sm">${esc((k.nick || k.email || "?")[0].toUpperCase())}</span>`}<div class="lbl"><b>${esc(k.nick || k.email)}</b>${k.nick ? `<small>${esc(k.email)}</small><br>` : ""}<small>${k.provider === "google" ? "Google" : "E-mail"}${k.logged_in ? "" : " · wylogowane"}</small></div>
         ${k.logged_in ? `<button class="btn sm" data-acc-switch="${esc(k.id)}">Przełącz</button>` : ""}<button class="btn sm ghost danger" data-acc-forget="${esc(k.id)}" title="Usuń z tego urządzenia">${ICON.trash}</button></div>`).join("")}
     </div>` : "";
   if (!g.logged_in) {
@@ -975,7 +1100,12 @@ function googleCardHtml() {
       ${emailForm}${g.configured && g.email_configured ? `<div class="or"><span>albo</span></div>` : ""}${gBtn}${none}${othersHtml}`;
   }
   const state = g.syncing ? "Synchronizuję…" : g.error ? esc(g.error) : g.last_sync ? `Zsynchronizowano o ${esc(g.last_sync)}` : "Gotowe do synchronizacji";
-  return `${head}<div class="row"><div class="avatar">${esc((g.email || "?")[0].toUpperCase())}</div><div class="lbl"><b>${esc(g.email || "Zalogowano")}</b><small class="${g.error ? "err" : ""}">${g.syncing ? `<span class="spin"></span>` : ""}${g.provider === "google" ? "Google · " : "E-mail · "}${state}</small></div>
+  const p = S.db.profile || {};
+  return `${head}<div class="profile-edit">
+      <button class="avatar-btn" id="pAvatar" title="Zmień zdjęcie">${p.avatar ? `<img class="avatar lg" src="${p.avatar}" alt="">` : `<span class="avatar lg">${esc((p.nick || g.email || "?")[0].toUpperCase())}</span>`}<span class="cam">📷</span></button>
+      <div class="field" style="flex:1"><label>Nick</label><div style="display:flex;gap:8px"><input class="input" id="pNick" maxlength="32" placeholder="Jak mamy się do Ciebie zwracać?" value="${esc(p.nick || "")}"><button class="btn primary" id="pSave">Zapisz</button></div></div>
+    </div>
+    <div class="row"><div class="avatar">${esc((g.email || "?")[0].toUpperCase())}</div><div class="lbl"><b>${esc(g.email || "Zalogowano")}</b><small class="${g.error ? "err" : ""}">${g.syncing ? `<span class="spin"></span>` : ""}${g.provider === "google" ? "Google · " : "E-mail · "}${state}</small></div>
     <button class="btn sm" id="gSync">Synchronizuj</button><button class="btn sm ghost danger" id="gOut">Wyloguj</button></div>
     <div class="row" style="border:0"><div class="lbl"><small>Ktoś inny na tym urządzeniu? Wyloguj się – jego konto będzie miało osobne notatki.</small></div></div>${othersHtml}`;
 }
@@ -1027,6 +1157,20 @@ function bindGoogle(root) {
     if (!(await confirmBox("Usunąć konto z tego urządzenia?", "Notatki tego konta znikną z urządzenia, ale zostaną w chmurze.", "Usuń"))) return;
     try { await api("account_forget", { id: b.dataset.accForget }); await loadGoogle(); paintGoogle(); } catch (e) { toast(String(e)); }
   }));
+  let pendingAvatar = null;
+  $("#pAvatar", root)?.addEventListener("click", async () => {
+    const r = await pickAvatar(); if (!r) return;
+    pendingAvatar = r;
+    $("#pAvatar", root).innerHTML = `<img class="avatar lg" src="${r.avatar}" alt=""><span class="cam">📷</span>`;
+    toast("Kliknij Zapisz, żeby ustawić zdjęcie");
+  });
+  $("#pSave", root)?.addEventListener("click", async () => {
+    const p = S.db.profile || {};
+    try {
+      apply(await api("save_profile", { nick: $("#pNick", root).value, avatar: pendingAvatar ? pendingAvatar.avatar : p.avatar || "", thumb: pendingAvatar ? pendingAvatar.thumb : "" }));
+      pendingAvatar = null; await loadGoogle(); paintAccountChip(); toast("Zapisano profil ✦");
+    } catch (e) { toast(String(e)); }
+  });
   $("#gSync", root)?.addEventListener("click", async () => {
     try { const changed = await api("sync_now"); toast(changed ? "Pobrano zmiany z innego urządzenia ✦" : "Wszystko aktualne"); } catch (e) { toast(String(e)); }
     await loadGoogle(); paintGoogle();
