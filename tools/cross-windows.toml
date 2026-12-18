@@ -1,0 +1,10 @@
+# Cross-kompilacja na Windows z Linuksa (std budowane ze źródeł):
+#   RUSTC_BOOTSTRAP=1 cargo --config tools/cross-windows.toml build --release
+[build]
+target = "x86_64-pc-windows-gnu"
+
+[unstable]
+build-std = ["std", "panic_abort"]
+
+[target.x86_64-pc-windows-gnu]
+linker = "x86_64-w64-mingw32-gcc"

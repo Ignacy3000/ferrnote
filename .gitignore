@@ -1,0 +1,7 @@
+target/
+dist/
+version.txt
+app/gen/schemas/
+launcher/gen/
+*.jks
+keystore.properties

@@ -1,0 +1,24 @@
+[package]
+name = "ferrnote-launcher"
+version = "1.1.0"
+description = "Launcher Ferrnote z aktualizacjami"
+edition = "2021"
+
+[[bin]]
+name = "FerrnoteLauncher"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", default-features = false, features = ["native-tls", "json"] }
+native-tls = "0.2"
+sha2 = "0.10"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

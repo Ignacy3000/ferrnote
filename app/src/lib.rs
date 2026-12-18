@@ -1,0 +1,993 @@
+//! Ferrnote – wspólny kod dla Windowsa i Androida.
+
+#[cfg(desktop)]
+mod audio;
+pub mod model;
+mod sync;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use chrono::Local;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_dialog::DialogExt;
+#[cfg(mobile)]
+use tauri_plugin_ferrnote_native::{AlarmItem as NativeAlarm, NativeExt};
+use tauri_plugin_opener::OpenerExt;
+
+use model::*;
+use sync::Sync;
+
+#[cfg(desktop)]
+use audio::AudioCmd;
+#[cfg(desktop)]
+use tauri::{
+    menu::{Menu, MenuItem, PredefinedMenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
+#[cfg(desktop)]
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+#[cfg(windows)]
+const APP_ID: &str = "pl.ferrnote.app";
+#[allow(dead_code)]
+const BUILTIN: &[&str] = &["krysztal", "poranek", "puls", "echo", "iskra"];
+
+const BUILTIN_SOUNDS: &[(&str, &str, &[u8])] = &[
+    ("krysztal", "Kryształ", include_bytes!("../sounds/krysztal.wav")),
+    ("poranek", "Poranek", include_bytes!("../sounds/poranek.wav")),
+    ("puls", "Puls", include_bytes!("../sounds/puls.wav")),
+    ("echo", "Echo", include_bytes!("../sounds/echo.wav")),
+    ("iskra", "Iskra", include_bytes!("../sounds/iskra.wav")),
+];
+
+#[derive(Serialize, Clone, Debug)]
+pub struct AlarmItem {
+    id: String,
+    title: String,
+    note: String,
+    time: String,
+    color: String,
+}
+
+pub struct AppState {
+    pub db: Mutex<Db>,
+    data_path: PathBuf,
+    sounds_dir: PathBuf,
+    #[cfg(desktop)]
+    audio: Mutex<std::sync::mpsc::Sender<AudioCmd>>,
+    alarms: Mutex<Vec<AlarmItem>>,
+}
+
+#[derive(Serialize)]
+struct Snapshot {
+    db: Db,
+    version: &'static str,
+    now: String,
+    platform: &'static str,
+}
+
+static COUNTER: AtomicU32 = AtomicU32::new(0);
+fn new_id() -> String {
+    let ms = Local::now().timestamp_millis();
+    format!("{:x}{:04x}", ms, COUNTER.fetch_add(1, Ordering::Relaxed) & 0xffff)
+}
+
+pub(crate) fn now_naive() -> chrono::NaiveDateTime {
+    Local::now().naive_local()
+}
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
+}
+
+const PLATFORM: &str = if cfg!(target_os = "android") {
+    "android"
+} else if cfg!(windows) {
+    "windows"
+} else {
+    "desktop"
+};
+
+impl AppState {
+    pub(crate) fn save(&self, db: &Db) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(db).map_err(|e| e.to_string())?;
+        let tmp = self.data_path.with_extension("json.tmp");
+        fs::write(&tmp, json).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &self.data_path).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    fn snapshot(&self) -> Snapshot {
+        Snapshot { db: self.db.lock().unwrap().clone(), version: VERSION, now: fmt_dt(now_naive()), platform: PLATFORM }
+    }
+    #[cfg(desktop)]
+    fn sound_path(&self, db: &Db, id: &str) -> Option<PathBuf> {
+        let id = if id.is_empty() { db.settings.default_sound.as_str() } else { id };
+        let s = db
+            .sounds
+            .iter()
+            .find(|s| s.id == id)
+            .or_else(|| db.sounds.iter().find(|s| s.id == db.settings.default_sound))
+            .or_else(|| db.sounds.first())?;
+        Some(self.sounds_dir.join(&s.file))
+    }
+    #[cfg(desktop)]
+    fn play(&self, path: PathBuf, volume: f32, secs: u32, looped: bool) {
+        let _ = self.audio.lock().unwrap().send(AudioCmd::Play { path, volume, secs, looped });
+    }
+    fn stop_audio(&self, app: &AppHandle) {
+        #[cfg(desktop)]
+        {
+            let _ = app;
+            let _ = self.audio.lock().unwrap().send(AudioCmd::Stop);
+        }
+        #[cfg(mobile)]
+        app.native().stop_sound();
+    }
+}
+
+/// Na Androidzie dzwonić mogą tylko wbudowane dźwięki.
+#[allow(dead_code)]
+fn builtin_sound(db: &Db, id: &str) -> String {
+    let id = if id.is_empty() { db.settings.default_sound.as_str() } else { id };
+    if BUILTIN.contains(&id) {
+        id.to_string()
+    } else if BUILTIN.contains(&db.settings.default_sound.as_str()) {
+        db.settings.default_sound.clone()
+    } else {
+        "krysztal".into()
+    }
+}
+
+fn load_db(path: &Path) -> Db {
+    match fs::read_to_string(path) {
+        Ok(s) => serde_json::from_str(&s).unwrap_or_else(|_| {
+            let _ = fs::copy(path, path.with_extension("json.broken"));
+            Db::default()
+        }),
+        Err(_) => Db::default(),
+    }
+}
+
+#[cfg(desktop)]
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// Po każdej zmianie danych: odśwież UI, zaplanuj synchronizację, na Androidzie przestaw budziki.
+pub(crate) fn after_data_change(app: &AppHandle, local_edit: bool) {
+    if local_edit {
+        app.state::<Sync>().mark_dirty();
+    } else {
+        let _ = app.emit("db-changed", ());
+    }
+    #[cfg(mobile)]
+    schedule_native(app);
+}
+
+/// Android: przekaż systemowi wszystkie dzwonki na najbliższe 45 dni (maks. 400).
+#[cfg(mobile)]
+fn schedule_native(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let (items, snooze) = {
+        let db = st.db.lock().unwrap();
+        let now = now_naive();
+        let today = now.date();
+        let mut items: Vec<NativeAlarm> = Vec::new();
+        for o in db.occurrences(today, today + chrono::Duration::days(45)) {
+            if !o.enabled {
+                continue;
+            }
+            let Some(r) = db.reminders.iter().find(|r| r.id == o.id) else { continue };
+            let (Some(d), Some(t)) = (parse_date(&o.date), parse_time(&o.time)) else { continue };
+            let at = d.and_time(t);
+            if at <= now {
+                continue;
+            }
+            let Some(local) = at.and_local_timezone(Local).earliest() else { continue };
+            items.push(NativeAlarm {
+                key: format!("{}@{}", r.id, fmt_dt(at)),
+                id: r.id.clone(),
+                title: r.title.clone(),
+                body: if r.note.trim().is_empty() { format!("Godzina {}", r.time) } else { r.note.clone() },
+                at_ms: local.timestamp_millis(),
+                sound: builtin_sound(&db, &r.sound),
+            });
+            if items.len() >= 400 {
+                break;
+            }
+        }
+        (items, db.settings.snooze_minutes)
+    };
+    let _ = app.native().schedule(items, snooze);
+}
+
+// ───────────────────────── powiadomienia Windows ─────────────────────────
+
+#[cfg(windows)]
+fn register_aumid(icon: &Path) {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    let hk = RegKey::predef(HKEY_CURRENT_USER);
+    if let Ok((k, _)) = hk.create_subkey(format!("Software\\Classes\\AppUserModelId\\{APP_ID}")) {
+        let _ = k.set_value("DisplayName", &"Ferrnote");
+        let _ = k.set_value("IconUri", &icon.to_string_lossy().to_string());
+    }
+}
+
+#[cfg(windows)]
+fn toast(title: &str, body: &str) {
+    use tauri_winrt_notification::{Duration as TD, Toast};
+    let _ = Toast::new(APP_ID).title(title).text1(body).sound(None).duration(TD::Short).show();
+}
+
+#[cfg(all(desktop, not(windows)))]
+fn toast(_title: &str, _body: &str) {}
+
+// ───────────────────────── dzwonek (komputer) ─────────────────────────
+
+#[cfg(desktop)]
+fn open_alarm_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("alarm") {
+        let _ = w.show();
+        let _ = w.set_focus();
+        let _ = app.emit_to("alarm", "alarms-changed", ());
+        return;
+    }
+    let (w, h) = (430.0, 340.0);
+    let mut b = WebviewWindowBuilder::new(app, "alarm", WebviewUrl::App("alarm.html".into()))
+        .title("Ferrnote – dzwonek")
+        .inner_size(w, h)
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(false)
+        .focused(true)
+        .background_color(tauri::window::Color(14, 8, 18, 255));
+    if let Ok(Some(m)) = app.primary_monitor() {
+        let sf = m.scale_factor();
+        let size = m.size().to_logical::<f64>(sf);
+        let pos = m.position().to_logical::<f64>(sf);
+        b = b.position(pos.x + size.width - w - 24.0, pos.y + size.height - h - 72.0);
+    } else {
+        b = b.center();
+    }
+    let _ = b.build();
+}
+
+#[cfg(desktop)]
+fn fire(app: &AppHandle, r: &Reminder) {
+    let st = app.state::<AppState>();
+    let (path, vol, secs, notif) = {
+        let db = st.db.lock().unwrap();
+        (st.sound_path(&db, &r.sound), db.settings.volume, db.settings.ring_seconds, db.settings.notifications)
+    };
+    {
+        let mut a = st.alarms.lock().unwrap();
+        a.retain(|x| x.id != r.id);
+        a.push(AlarmItem { id: r.id.clone(), title: r.title.clone(), note: r.note.clone(), time: r.time.clone(), color: r.color.clone() });
+    }
+    if let Some(p) = path {
+        st.play(p, vol, secs, true);
+    }
+    if notif {
+        let body = if r.note.trim().is_empty() { format!("Godzina {}", r.time) } else { r.note.clone() };
+        toast(&r.title, &body);
+    }
+    open_alarm_window(app);
+    let _ = app.emit("alarm-fired", r.id.clone());
+}
+
+/// Komputer: co 5 s sprawdza, czy coś ma zadzwonić. (Na Androidzie robi to system – AlarmManager.)
+#[cfg(desktop)]
+fn scheduler(app: AppHandle) {
+    std::thread::Builder::new()
+        .name("ferrnote-scheduler".into())
+        .spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(5));
+            let now = now_naive();
+            let st = app.state::<AppState>();
+            let mut due: Vec<Reminder> = Vec::new();
+            {
+                let mut db = st.db.lock().unwrap();
+                let mut changed = false;
+                for r in db.reminders.iter_mut() {
+                    if let Some(occ) = r.due(now) {
+                        let snooze_fire = r.snoozed_until.as_deref().and_then(parse_dt).map_or(false, |s| s <= now);
+                        if snooze_fire {
+                            r.snoozed_until = None;
+                        } else {
+                            r.last_fired = Some(fmt_dt(occ));
+                        }
+                        changed = true;
+                        due.push(r.clone());
+                    }
+                }
+                if changed {
+                    let _ = st.save(&db);
+                }
+            }
+            for r in &due {
+                fire(&app, r);
+            }
+            if !due.is_empty() {
+                let _ = app.emit("db-changed", ());
+            }
+        })
+        .expect("scheduler thread");
+}
+
+#[cfg(desktop)]
+fn remove_alarm(app: &AppHandle, id: &str) {
+    let st = app.state::<AppState>();
+    let empty = {
+        let mut a = st.alarms.lock().unwrap();
+        a.retain(|x| x.id != id);
+        a.is_empty()
+    };
+    if empty {
+        st.stop_audio(app);
+        if let Some(w) = app.get_webview_window("alarm") {
+            let _ = w.close();
+        }
+    } else {
+        let _ = app.emit_to("alarm", "alarms-changed", ());
+    }
+}
+
+// ───────────────────────── komendy: dane ─────────────────────────
+
+#[tauri::command]
+fn get_state(st: State<'_, AppState>) -> Snapshot {
+    st.snapshot()
+}
+
+#[tauri::command]
+fn set_day_note(app: AppHandle, st: State<'_, AppState>, date: String, text: String) -> Result<(), String> {
+    if parse_date(&date).is_none() {
+        return Err("Zła data".into());
+    }
+    {
+        let mut db = st.db.lock().unwrap();
+        if text.trim().is_empty() {
+            db.days.remove(&date);
+        } else {
+            db.days.insert(date.clone(), text);
+        }
+        db.day_stamps.insert(date, now_ms());
+        st.save(&db)?;
+    }
+    app.state::<Sync>().mark_dirty();
+    Ok(())
+}
+
+#[tauri::command]
+fn save_note(app: AppHandle, st: State<'_, AppState>, mut note: Note) -> Result<Snapshot, String> {
+    let now = fmt_dt(now_naive());
+    {
+        let mut db = st.db.lock().unwrap();
+        note.updated = now.clone();
+        note.stamp = now_ms();
+        if note.id.is_empty() {
+            note.id = new_id();
+            note.created = now;
+            db.notes.push(note);
+        } else if let Some(n) = db.notes.iter_mut().find(|n| n.id == note.id) {
+            note.created = n.created.clone();
+            *n = note;
+        } else {
+            note.created = now;
+            db.notes.push(note);
+        }
+        st.save(&db)?;
+    }
+    after_data_change(&app, true);
+    Ok(st.snapshot())
+}
+
+#[tauri::command]
+fn delete_note(app: AppHandle, st: State<'_, AppState>, id: String) -> Result<Snapshot, String> {
+    {
+        let mut db = st.db.lock().unwrap();
+        db.notes.retain(|n| n.id != id);
+        db.deleted.insert(id, now_ms());
+        st.save(&db)?;
+    }
+    after_data_change(&app, true);
+    Ok(st.snapshot())
+}
+
+#[tauri::command]
+fn save_reminder(app: AppHandle, st: State<'_, AppState>, mut reminder: Reminder) -> Result<Snapshot, String> {
+    if reminder.title.trim().is_empty() {
+        return Err("Podaj nazwę przypomnienia".into());
+    }
+    if reminder.start().is_none() || reminder.at().is_none() {
+        return Err("Podaj poprawną datę i godzinę".into());
+    }
+    reminder.arm(now_naive());
+    reminder.updated = now_ms();
+    {
+        let mut db = st.db.lock().unwrap();
+        if reminder.id.is_empty() {
+            reminder.id = new_id();
+            db.reminders.push(reminder);
+        } else if let Some(r) = db.reminders.iter_mut().find(|r| r.id == reminder.id) {
+            *r = reminder;
+        } else {
+            db.reminders.push(reminder);
+        }
+        st.save(&db)?;
+    }
+    after_data_change(&app, true);
+    Ok(st.snapshot())
+}
+
+#[tauri::command]
+fn toggle_reminder(app: AppHandle, st: State<'_, AppState>, id: String, enabled: bool) -> Result<Snapshot, String> {
+    {
+        let mut db = st.db.lock().unwrap();
+        if let Some(r) = db.reminders.iter_mut().find(|r| r.id == id) {
+            r.enabled = enabled;
+            r.updated = now_ms();
+            if enabled {
+                r.arm(now_naive());
+            }
+        }
+        st.save(&db)?;
+    }
+    after_data_change(&app, true);
+    Ok(st.snapshot())
+}
+
+#[tauri::command]
+fn delete_reminder(app: AppHandle, st: State<'_, AppState>, id: String) -> Result<Snapshot, String> {
+    {
+        let mut db = st.db.lock().unwrap();
+        db.reminders.retain(|r| r.id != id);
+        db.deleted.insert(id, now_ms());
+        st.save(&db)?;
+    }
+    after_data_change(&app, true);
+    Ok(st.snapshot())
+}
+
+#[tauri::command]
+fn occurrences(st: State<'_, AppState>, from: String, to: String) -> Result<Vec<Occurrence>, String> {
+    let (Some(f), Some(t)) = (parse_date(&from), parse_date(&to)) else {
+        return Err("Zła data".into());
+    };
+    Ok(st.db.lock().unwrap().occurrences(f, t))
+}
+
+#[tauri::command]
+fn next_occurrences(st: State<'_, AppState>, limit: usize) -> Vec<(String, Occurrence)> {
+    let now = now_naive();
+    let db = st.db.lock().unwrap();
+    let mut v: Vec<(String, Occurrence)> = db
+        .reminders
+        .iter()
+        .filter(|r| r.enabled)
+        .filter_map(|r| {
+            let next = r.next_occurrence(now)?;
+            Some((
+                fmt_dt(next),
+                Occurrence {
+                    id: r.id.clone(),
+                    title: r.title.clone(),
+                    date: next.format(DATE_FMT).to_string(),
+                    time: r.time.clone(),
+                    color: r.color.clone(),
+                    repeat: r.repeat,
+                    enabled: r.enabled,
+                },
+            ))
+        })
+        .collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v.truncate(limit);
+    v
+}
+
+// ───────────────────────── komendy: dźwięki i ustawienia ─────────────────────────
+
+#[tauri::command]
+async fn import_sound(app: AppHandle, st: State<'_, AppState>) -> Result<Option<Snapshot>, String> {
+    let picked = app
+        .dialog()
+        .file()
+        .set_title("Wybierz dźwięk dzwonka")
+        .add_filter("Dźwięki", &["mp3", "wav", "ogg", "flac"])
+        .blocking_pick_file();
+    let Some(fp) = picked else { return Ok(None) };
+    let src = fp.into_path().map_err(|e| e.to_string())?;
+    let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("mp3").to_lowercase();
+    let name = src.file_stem().and_then(|s| s.to_str()).unwrap_or("Mój dźwięk").to_string();
+    let id = new_id();
+    let file = format!("{id}.{ext}");
+    fs::copy(&src, st.sounds_dir.join(&file)).map_err(|e| format!("Nie udało się skopiować: {e}"))?;
+    {
+        let mut db = st.db.lock().unwrap();
+        db.sounds.push(Sound { id, name, file, builtin: false });
+        st.save(&db)?;
+    }
+    Ok(Some(st.snapshot()))
+}
+
+#[tauri::command]
+fn delete_sound(app: AppHandle, st: State<'_, AppState>, id: String) -> Result<Snapshot, String> {
+    {
+        let mut db = st.db.lock().unwrap();
+        if let Some(pos) = db.sounds.iter().position(|s| s.id == id && !s.builtin) {
+            let s = db.sounds.remove(pos);
+            let _ = fs::remove_file(st.sounds_dir.join(&s.file));
+            if db.settings.default_sound == id {
+                db.settings.default_sound = "krysztal".into();
+            }
+        }
+        st.save(&db)?;
+    }
+    after_data_change(&app, false);
+    Ok(st.snapshot())
+}
+
+#[tauri::command]
+fn preview_sound(app: AppHandle, st: State<'_, AppState>, id: String) {
+    #[cfg(desktop)]
+    {
+        let _ = &app;
+        let (path, vol) = {
+            let db = st.db.lock().unwrap();
+            (st.sound_path(&db, &id), db.settings.volume)
+        };
+        if let Some(p) = path {
+            st.play(p, vol, 6, false);
+        }
+    }
+    #[cfg(mobile)]
+    {
+        let s = builtin_sound(&st.db.lock().unwrap(), &id);
+        app.native().preview_sound(&s);
+    }
+}
+
+#[tauri::command]
+fn stop_sound(app: AppHandle, st: State<'_, AppState>) {
+    st.stop_audio(&app);
+}
+
+#[tauri::command]
+fn save_settings(app: AppHandle, st: State<'_, AppState>, settings: Settings) -> Result<Snapshot, String> {
+    {
+        let mut db = st.db.lock().unwrap();
+        let mut s = settings;
+        s.volume = s.volume.clamp(0.0, 1.0);
+        s.ring_seconds = s.ring_seconds.clamp(5, 600);
+        s.snooze_minutes = s.snooze_minutes.clamp(1, 240);
+        db.settings = s;
+        st.save(&db)?;
+        #[cfg(desktop)]
+        apply_autostart(&app, db.settings.autostart);
+    }
+    #[cfg(mobile)]
+    schedule_native(&app);
+    let _ = &app;
+    Ok(st.snapshot())
+}
+
+#[cfg(desktop)]
+fn apply_autostart(app: &AppHandle, on: bool) {
+    let al = app.autolaunch();
+    let enabled = al.is_enabled().unwrap_or(false);
+    if on {
+        let _ = al.enable();
+    } else if enabled {
+        let _ = al.disable();
+    }
+}
+
+#[tauri::command]
+fn test_alarm(app: AppHandle) {
+    #[cfg(desktop)]
+    {
+        let r = Reminder {
+            id: "__test__".into(),
+            title: "Test dzwonka".into(),
+            note: "Tak będzie wyglądać Twoje przypomnienie.".into(),
+            time: Local::now().format("%H:%M").to_string(),
+            ..Default::default()
+        };
+        fire(&app, &r);
+    }
+    #[cfg(mobile)]
+    {
+        let sound = builtin_sound(&app.state::<AppState>().db.lock().unwrap(), "");
+        app.native().test_alarm(&sound);
+    }
+}
+
+#[tauri::command]
+fn pending_alarms(st: State<'_, AppState>) -> Vec<AlarmItem> {
+    st.alarms.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn dismiss_alarm(app: AppHandle, id: String) {
+    #[cfg(desktop)]
+    remove_alarm(&app, &id);
+    let _ = (&app, &id);
+}
+
+#[tauri::command]
+fn snooze_alarm(app: AppHandle, st: State<'_, AppState>, id: String) {
+    {
+        let mut db = st.db.lock().unwrap();
+        let mins = db.settings.snooze_minutes as i64;
+        if let Some(r) = db.reminders.iter_mut().find(|r| r.id == id) {
+            r.snoozed_until = Some(fmt_dt(now_naive() + chrono::Duration::minutes(mins)));
+        }
+        let _ = st.save(&db);
+    }
+    #[cfg(desktop)]
+    remove_alarm(&app, &id);
+    let _ = app.emit("db-changed", ());
+}
+
+// ───────────────────────── komendy: okno ─────────────────────────
+
+#[tauri::command]
+fn open_main(app: AppHandle) {
+    #[cfg(desktop)]
+    show_main(&app);
+    let _ = app;
+}
+
+#[tauri::command]
+fn win_minimize(window: tauri::WebviewWindow) {
+    #[cfg(desktop)]
+    let _ = window.minimize();
+    let _ = window;
+}
+
+#[tauri::command]
+fn win_toggle_max(window: tauri::WebviewWindow) {
+    #[cfg(desktop)]
+    {
+        if window.is_maximized().unwrap_or(false) {
+            let _ = window.unmaximize();
+        } else {
+            let _ = window.maximize();
+        }
+    }
+    let _ = window;
+}
+
+#[tauri::command]
+fn win_close(app: AppHandle, window: tauri::WebviewWindow, st: State<'_, AppState>) {
+    let to_tray = st.db.lock().unwrap().settings.close_to_tray;
+    #[cfg(desktop)]
+    {
+        if to_tray {
+            let _ = window.hide();
+        } else {
+            app.exit(0);
+        }
+    }
+    let _ = (app, window, to_tray);
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+// ───────────────────────── komendy: Google ─────────────────────────
+
+#[tauri::command]
+fn google_status(s: State<'_, Sync>) -> sync::SyncStatus {
+    s.status()
+}
+
+#[tauri::command]
+async fn google_login(app: AppHandle) -> Result<String, String> {
+    let a = app.clone();
+    let email = tauri::async_runtime::spawn_blocking(move || {
+        let opener = a.clone();
+        a.state::<Sync>().login(move |url| opener.opener().open_url(url, None::<&str>).map_err(|e| e.to_string()))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    #[cfg(desktop)]
+    show_main(&app);
+    let a = app.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || a.state::<Sync>().sync_now(&a)).await;
+    Ok(email)
+}
+
+#[tauri::command]
+fn google_logout(s: State<'_, Sync>) {
+    s.logout();
+}
+
+#[tauri::command]
+async fn sync_now(app: AppHandle) -> Result<bool, String> {
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || a.state::<Sync>().sync_now(&a)).await.map_err(|e| e.to_string())?
+}
+
+// ───────────────────────── komendy: Android ─────────────────────────
+
+#[tauri::command]
+fn android_setup(app: AppHandle, force: Option<bool>) {
+    #[cfg(mobile)]
+    {
+        app.native().request_permissions(force.unwrap_or(false));
+        schedule_native(&app);
+    }
+    let _ = (app, force);
+}
+
+#[derive(Serialize, serde::Deserialize, Clone, Default)]
+struct UpdateInfo {
+    version: String,
+    notes: String,
+    url: String,
+    sha256: String,
+}
+
+fn update_url() -> Option<&'static str> {
+    option_env!("FERRNOTE_UPDATE_URL").filter(|s| !s.is_empty())
+}
+
+fn ver(v: &str) -> Vec<u64> {
+    v.trim().trim_start_matches('v').split(['.', '-']).map(|p| p.parse().unwrap_or(0)).collect()
+}
+
+/// Android: sprawdź latest.json na GitHubie (pola apk_url / apk_sha256).
+#[tauri::command]
+async fn check_update() -> Result<Option<UpdateInfo>, String> {
+    if !cfg!(target_os = "android") {
+        return Ok(None);
+    }
+    let Some(url) = update_url() else { return Ok(None) };
+    tauri::async_runtime::spawn_blocking(move || {
+        let body = ureq::get(url).timeout(Duration::from_secs(10)).call().map_err(|e| e.to_string())?.into_string().map_err(|e| e.to_string())?;
+        let v: serde_json::Value = serde_json::from_str(body.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())?;
+        let remote = v["version"].as_str().unwrap_or("0");
+        let apk = v["apk_url"].as_str().unwrap_or("");
+        let (mut a, mut b) = (ver(remote), ver(VERSION));
+        let n = a.len().max(b.len());
+        a.resize(n, 0);
+        b.resize(n, 0);
+        if apk.is_empty() || a <= b {
+            return Ok(None);
+        }
+        Ok(Some(UpdateInfo {
+            version: remote.into(),
+            notes: v["notes"].as_str().unwrap_or("").into(),
+            url: apk.into(),
+            sha256: v["apk_sha256"].as_str().unwrap_or("").into(),
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Android: pobierz APK (z postępem), sprawdź sumę i otwórz systemowy instalator.
+#[tauri::command]
+async fn install_update(app: AppHandle, info: UpdateInfo) -> Result<String, String> {
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    let a = app.clone();
+    let path = tauri::async_runtime::spawn_blocking(move || -> Result<PathBuf, String> {
+        use sha2::{Digest, Sha256};
+        use std::io::Read;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let resp = ureq::get(&info.url).timeout(Duration::from_secs(600)).call().map_err(|e| e.to_string())?;
+        let total: f64 = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0.0);
+        let mut r = resp.into_reader();
+        let mut out = Vec::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        let mut h = Sha256::new();
+        let mut last = std::time::Instant::now();
+        loop {
+            let n = r.read(&mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+            out.extend_from_slice(&buf[..n]);
+            if last.elapsed() > Duration::from_millis(120) && total > 0.0 {
+                last = std::time::Instant::now();
+                let _ = a.emit("update-progress", out.len() as f64 / total);
+            }
+        }
+        let digest: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        if !info.sha256.is_empty() && !info.sha256.eq_ignore_ascii_case(&digest) {
+            return Err("Suma kontrolna się nie zgadza".into());
+        }
+        let p = dir.join("ferrnote-update.apk");
+        fs::write(&p, &out).map_err(|e| e.to_string())?;
+        Ok(p)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    #[cfg(mobile)]
+    {
+        return app.native().install_apk(&path.to_string_lossy());
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = path;
+        Err("Tylko na Androidzie".into())
+    }
+}
+
+// ───────────────────────── start ─────────────────────────
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default();
+
+    #[cfg(desktop)]
+    let builder = builder
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--hidden"])));
+
+    let builder = builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_ferrnote_native::init())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            let dir = app.path().app_data_dir()?;
+            let sounds_dir = dir.join("sounds");
+            fs::create_dir_all(&sounds_dir)?;
+            let data_path = dir.join("ferrnote.json");
+            let mut db = load_db(&data_path);
+            db.migrate();
+
+            for (id, name, bytes) in BUILTIN_SOUNDS {
+                let file = format!("{id}.wav");
+                let p = sounds_dir.join(&file);
+                if !p.exists() {
+                    fs::write(&p, bytes)?;
+                }
+                if !db.sounds.iter().any(|s| s.id == *id) {
+                    db.sounds.push(Sound { id: id.to_string(), name: name.to_string(), file, builtin: true });
+                }
+            }
+            db.sounds.sort_by_key(|s| !s.builtin);
+
+            let icon_path = dir.join("icon.png");
+            if !icon_path.exists() {
+                let _ = fs::write(&icon_path, include_bytes!("../icons/128x128@2x.png"));
+            }
+            #[cfg(windows)]
+            register_aumid(&icon_path);
+
+            #[cfg(desktop)]
+            let autostart = db.settings.autostart;
+            let state = AppState {
+                db: Mutex::new(db),
+                data_path,
+                sounds_dir,
+                #[cfg(desktop)]
+                audio: Mutex::new(audio::spawn()),
+                alarms: Mutex::new(Vec::new()),
+            };
+            {
+                let db = state.db.lock().unwrap();
+                let _ = state.save(&db);
+            }
+            app.manage(state);
+            app.manage(Sync::new(dir.clone()));
+
+            #[cfg(desktop)]
+            {
+                apply_autostart(&handle, autostart);
+                let open_i = MenuItem::with_id(app, "open", "Otwórz Ferrnote", true, None::<&str>)?;
+                let mute_i = MenuItem::with_id(app, "mute", "Wycisz dzwonek", true, None::<&str>)?;
+                let sync_i = MenuItem::with_id(app, "sync", "Synchronizuj teraz", true, None::<&str>)?;
+                let sep = PredefinedMenuItem::separator(app)?;
+                let quit_i = MenuItem::with_id(app, "quit", "Zakończ", true, None::<&str>)?;
+                let menu = Menu::with_items(app, &[&open_i, &mute_i, &sync_i, &sep, &quit_i])?;
+                TrayIconBuilder::with_id("ferrnote-tray")
+                    .icon(app.default_window_icon().cloned().expect("icon"))
+                    .tooltip("Ferrnote")
+                    .menu(&menu)
+                    .show_menu_on_left_click(false)
+                    .on_menu_event(|app, ev| match ev.id().as_ref() {
+                        "open" => show_main(app),
+                        "mute" => app.state::<AppState>().stop_audio(app),
+                        "sync" => {
+                            let a = app.clone();
+                            std::thread::spawn(move || {
+                                let _ = a.state::<Sync>().sync_now(&a);
+                            });
+                        }
+                        "quit" => app.exit(0),
+                        _ => {}
+                    })
+                    .on_tray_icon_event(|tray, ev| {
+                        if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+                            show_main(tray.app_handle());
+                        }
+                    })
+                    .build(app)?;
+
+                let start_hidden = std::env::args().any(|a| a == "--hidden");
+                if !start_hidden {
+                    show_main(&handle);
+                }
+                scheduler(handle.clone());
+            }
+            sync::spawn_worker(handle);
+            Ok(())
+        });
+
+    #[cfg(desktop)]
+    let builder = builder.on_window_event(|window, event| {
+        if let WindowEvent::CloseRequested { api, .. } = event {
+            if window.label() == "main" {
+                let to_tray = window.state::<AppState>().db.lock().unwrap().settings.close_to_tray;
+                if to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        }
+    });
+
+    builder
+        .invoke_handler(tauri::generate_handler![
+            get_state,
+            set_day_note,
+            save_note,
+            delete_note,
+            save_reminder,
+            toggle_reminder,
+            delete_reminder,
+            occurrences,
+            next_occurrences,
+            import_sound,
+            delete_sound,
+            preview_sound,
+            stop_sound,
+            save_settings,
+            test_alarm,
+            pending_alarms,
+            dismiss_alarm,
+            snooze_alarm,
+            open_main,
+            win_minimize,
+            win_toggle_max,
+            win_close,
+            quit_app,
+            google_status,
+            google_login,
+            google_logout,
+            sync_now,
+            android_setup,
+            check_update,
+            install_update,
+        ])
+        .build(tauri::generate_context!())
+        .expect("błąd uruchamiania Ferrnote")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
+                let to_tray = app.try_state::<AppState>().map_or(false, |s| s.db.lock().unwrap().settings.close_to_tray);
+                if to_tray && cfg!(desktop) {
+                    api.prevent_exit();
+                }
+            }
+        });
+}

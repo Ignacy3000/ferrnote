@@ -1,0 +1,8 @@
+{
+  "app": {
+    "windows": [{ "label": "main", "title": "Ferrnote", "backgroundColor": "#0e0812" }]
+  },
+  "bundle": {
+    "android": { "minSdkVersion": 26 }
+  }
+}

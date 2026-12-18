@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<title>Ferrnote</title>
+<style>
+  @font-face { font-family: "Sora"; src: url(fonts/sora-latin-wght-normal.woff2) format("woff2"); font-weight: 100 800; }
+  @font-face { font-family: "Sora"; src: url(fonts/sora-latin-ext-wght-normal.woff2) format("woff2"); font-weight: 100 800; unicode-range: U+0100-02AF; }
+  @font-face { font-family: "Manrope"; src: url(fonts/manrope-latin-wght-normal.woff2) format("woff2"); font-weight: 200 800; }
+  @font-face { font-family: "Manrope"; src: url(fonts/manrope-latin-ext-wght-normal.woff2) format("woff2"); font-weight: 200 800; unicode-range: U+0100-02AF; }
+  :root { --grad: linear-gradient(120deg, #7c3aed 0%, #b0249d 52%, #e11d48 100%); --smooth: cubic-bezier(.22, 1, .36, 1); --spring: cubic-bezier(.34, 1.56, .64, 1); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #0e0812; color: #f6ecf8; font: 500 13px "Manrope", "Segoe UI", sans-serif; user-select: none; cursor: default; }
+  .orb { position: absolute; border-radius: 50%; filter: blur(70px); }
+  .a { width: 380px; height: 380px; left: -120px; top: -160px; background: radial-gradient(circle, #6d28d9, transparent 68%); opacity: .7; animation: da 6s ease-in-out infinite alternate; }
+  .b { width: 340px; height: 340px; right: -130px; bottom: -170px; background: radial-gradient(circle, #e11d48, transparent 66%); opacity: .55; animation: db 7s ease-in-out infinite alternate; }
+  @keyframes da { to { transform: translate(60px, 40px) scale(1.1); } }
+  @keyframes db { to { transform: translate(-50px, -30px) scale(1.12); } }
+  .stage { position: relative; z-index: 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; transition: opacity .5s var(--smooth), transform .5s var(--smooth), filter .5s; }
+  body.done .stage { opacity: 0; transform: scale(1.06); filter: blur(8px); }
+  .logo-wrap { position: relative; width: 92px; height: 92px; margin-bottom: 14px; animation: in .9s var(--spring) both; }
+  .logo-wrap img { width: 100%; height: 100%; border-radius: 24px; position: relative; z-index: 1; animation: float 3s ease-in-out infinite; }
+  .logo-wrap::before { content: ""; position: absolute; inset: -14px; border-radius: 34px; background: conic-gradient(from var(--a, 0deg), transparent 0 60%, #ff4d79 75%, #8b3dff 90%, transparent); filter: blur(10px); opacity: .9; animation: spin 2.2s linear infinite; }
+  @property --a { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
+  @keyframes spin { to { --a: 360deg; } }
+  @keyframes float { 50% { transform: translateY(-4px); } }
+  @keyframes in { from { opacity: 0; transform: scale(.6) rotate(-8deg); } }
+  h1 { margin: 0; font: 700 26px "Sora", sans-serif; letter-spacing: -.02em; animation: up .8s .1s var(--smooth) both; }
+  h1 span { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .status { font-weight: 650; color: #e7d4ec; min-height: 20px; animation: up .8s .2s var(--smooth) both; transition: opacity .25s; }
+  .detail { color: #a991b3; font-size: 12px; min-height: 16px; max-width: 380px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  @keyframes up { from { opacity: 0; transform: translateY(12px); } }
+  .bar { width: 260px; height: 5px; border-radius: 5px; background: rgba(255, 255, 255, .08); overflow: hidden; margin-top: 14px; animation: up .8s .3s var(--smooth) both; }
+  .bar i { display: block; height: 100%; width: 0; border-radius: 5px; background: var(--grad); box-shadow: 0 0 14px #ff4d79; transition: width .35s var(--smooth); }
+  .bar.indet i { width: 35%; animation: indet 1.2s var(--smooth) infinite; }
+  @keyframes indet { from { transform: translateX(-110%); } to { transform: translateX(300%); } }
+  .ver { position: absolute; bottom: 12px; left: 0; right: 0; text-align: center; font-size: 11px; color: #6f5a79; z-index: 1; }
+  .close { position: absolute; top: 8px; right: 8px; z-index: 2; width: 30px; height: 30px; border: 0; border-radius: 8px; background: transparent; color: #a991b3; font-size: 14px; display: none; }
+  .close:hover { background: #e11d48; color: white; }
+  body.error .close { display: block; }
+  body.error .bar i { width: 100%; background: #e11d48; }
+</style>
+</head>
+<body>
+  <div class="orb a"></div><div class="orb b"></div>
+  <button class="close" id="close">✕</button>
+  <div class="stage" data-tauri-drag-region>
+    <div class="logo-wrap" data-tauri-drag-region><img src="logo.png" alt=""></div>
+    <h1 data-tauri-drag-region><span>Ferr</span>note</h1>
+    <div class="status" id="status">Przygotowuję</div>
+    <div class="detail" id="detail"></div>
+    <div class="bar indet" id="bar"><i></i></div>
+  </div>
+  <div class="ver" id="ver"></div>
+<script>
+  const api = (c, a = {}) => window.__TAURI__.core.invoke(c, a);
+  const $ = (id) => document.getElementById(id);
+  let lastText = "";
+  async function poll() {
+    try {
+      const s = await api("status");
+      if (s.text !== lastText) {
+        lastText = s.text;
+        $("status").style.opacity = 0;
+        setTimeout(() => { $("status").textContent = s.text + (s.stage === "check" || s.stage === "launch" ? "…" : ""); $("status").style.opacity = 1; }, 180);
+      }
+      $("detail").textContent = s.detail || "";
+      $("ver").textContent = s.version && s.version !== "0.0.0" ? `wersja ${s.version}` : "";
+      const bar = $("bar");
+      bar.classList.toggle("indet", s.progress == null && s.stage !== "error");
+      bar.firstElementChild.style.width = s.progress != null ? `${Math.round(s.progress * 100)}%` : "";
+      document.body.classList.toggle("done", s.stage === "done");
+      document.body.classList.toggle("error", s.stage === "error");
+    } catch (e) {}
+    setTimeout(poll, 110);
+  }
+  $("close").onclick = () => api("close");
+  poll();
+</script>
+</body>
+</html>

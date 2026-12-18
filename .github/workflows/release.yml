@@ -1,0 +1,128 @@
+# Nowe wydanie:  git tag v1.1.1 && git push origin v1.1.1
+# GitHub zbuduje Ferrnote na Windowsa i Androida i opublikuje wydanie.
+# Launcher na komputerze i aplikacja na telefonie same znajdą aktualizację.
+#
+# Sekrety repozytorium (Settings → Secrets and variables → Actions):
+#   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET   – klient OAuth „Aplikacja komputerowa” z Google Cloud
+#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD – klucz podpisu APK (zawsze ten sam!)
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  FERRNOTE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+  FERRNOTE_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+  FERRNOTE_UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download/latest.json
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Wersja z taga
+        shell: pwsh
+        run: ./tools/set-version.ps1 "${{ github.ref_name }}"
+      - name: Build
+        run: cargo build --release -p ferrnote -p ferrnote-launcher
+      - name: Instalator
+        shell: pwsh
+        run: |
+          $v = (Get-Content version.txt -Raw).Trim()
+          New-Item -ItemType Directory -Force dist/stage | Out-Null
+          Copy-Item target/release/ferrnote.exe dist/stage/Ferrnote.exe
+          Copy-Item target/release/FerrnoteLauncher.exe dist/stage/
+          if (Test-Path target/release/WebView2Loader.dll) { Copy-Item target/release/WebView2Loader.dll dist/stage/ }
+          [IO.File]::WriteAllText("$PWD/dist/stage/version.txt", $v)
+          $cfg = @{ update_url = $env:FERRNOTE_UPDATE_URL } | ConvertTo-Json
+          [IO.File]::WriteAllText("$PWD/dist/stage/launcher.json", $cfg)
+          & "C:\Program Files (x86)\NSIS\makensis.exe" "-DVERSION=$v" installer/ferrnote.nsi
+          Copy-Item dist/stage/Ferrnote.exe dist/Ferrnote.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/Ferrnote-Setup-*.exe
+            dist/Ferrnote.exe
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - name: NDK
+        run: |
+          sdkmanager --install "ndk;27.2.12479018" > /dev/null
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> $GITHUB_ENV
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli@2
+      - name: Wersja z taga
+        shell: pwsh
+        run: ./tools/set-version.ps1 "${{ github.ref_name }}"
+      - name: Biblioteka dla Androida
+        run: sed -i 's/^crate-type = \["rlib"\]/crate-type = ["staticlib", "cdylib", "rlib"]/' app/Cargo.toml
+      - name: Klucz podpisu
+        env:
+          KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          echo "$KS" | base64 -d > $RUNNER_TEMP/ferrnote.jks
+          printf 'keyAlias=ferrnote\npassword=%s\nstoreFile=%s\n' "$KS_PASS" "$RUNNER_TEMP/ferrnote.jks" > app/gen/android/keystore.properties
+      - name: Build APK
+        working-directory: app
+        run: cargo tauri android build --apk --target aarch64 --target armv7
+      - name: Zbierz APK
+        run: |
+          mkdir -p dist
+          APK=$(find app/gen/android/app/build/outputs/apk -name '*release*.apk' | head -1)
+          echo "APK: $APK"
+          cp "$APK" "dist/Ferrnote-$(cat version.txt).apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: dist/*.apk
+
+  release:
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: latest.json
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          BASE="https://github.com/${{ github.repository }}/releases/download/${GITHUB_REF_NAME}"
+          APK=$(ls dist/*.apk | head -1); APKN=$(basename "$APK")
+          NOTES=$(git tag -l --format='%(contents:subject)' "$GITHUB_REF_NAME" | head -1)
+          jq -n --arg v "$V" --arg url "$BASE/Ferrnote.exe" --arg sha "$(sha256sum dist/Ferrnote.exe | cut -d' ' -f1)" \
+                --arg apk "$BASE/$APKN" --arg apksha "$(sha256sum "$APK" | cut -d' ' -f1)" --arg notes "$NOTES" \
+                '{version:$v, url:$url, sha256:$sha, apk_url:$apk, apk_sha256:$apksha, notes:$notes}' > dist/latest.json
+          cat dist/latest.json
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Ferrnote-Setup-*.exe
+            dist/Ferrnote.exe
+            dist/*.apk
+            dist/latest.json

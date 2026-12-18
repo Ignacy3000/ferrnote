@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <title>Ferrnote</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="backdrop"><div class="orb a"></div><div class="orb b"></div><div class="orb c"></div><div class="grain"></div></div>
+
+  <header class="titlebar" data-tauri-drag-region>
+    <div class="brand"><img src="logo.png" alt=""><span>Ferrnote</span></div>
+    <div class="drag" data-tauri-drag-region></div>
+    <div class="winbtns">
+      <button data-win="min" title="Minimalizuj"><svg viewBox="0 0 12 12"><path d="M1 6h10" stroke="currentColor" stroke-width="1.2"/></svg></button>
+      <button data-win="max" title="Maksymalizuj"><svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg></button>
+      <button data-win="close" class="close" title="Zamknij do zasobnika"><svg viewBox="0 0 12 12"><path d="M1.5 1.5l9 9M10.5 1.5l-9 9" stroke="currentColor" stroke-width="1.2"/></svg></button>
+    </div>
+  </header>
+
+  <div class="shell">
+    <aside class="sidebar">
+      <nav class="nav" id="nav"><div class="nav-pill" id="navPill"></div></nav>
+      <div class="side-foot">
+        <div class="next-card" id="nextCard"></div>
+        <div class="sync-chip" id="syncChip" hidden></div>
+        <div class="ver" id="ver"></div>
+      </div>
+    </aside>
+    <main class="main"><section class="view" id="view"></section></main>
+  </div>
+
+  <div class="modal-root" id="modal"><div class="scrim" data-close></div><div class="dialog" id="dialog"></div></div>
+  <div class="toasts" id="toasts"></div>
+  <div class="update-bar" id="updateBar"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
