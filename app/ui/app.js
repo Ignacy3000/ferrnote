@@ -146,6 +146,8 @@ function apply(snap) {
   S.account = snap.account || null;
   document.body.classList.toggle("is-android", S.platform === "android");
   document.body.classList.toggle("calm", !!S.db.settings.reduce_motion);
+  const pr = S.db.profile || {};
+  applyTheme(pr.theme || "ferrnote", pr.mode || "dark");
   // dźwięki tylko na komputerze
   SFX.configure(S.platform !== "android" && S.db.settings.ui_sounds !== false, S.db.settings.ui_volume ?? 0.4);
 }
@@ -224,7 +226,7 @@ function clockHtml() {
 function occRow(o, { showWhen = false, past = false } = {}) {
   const repIco = o.repeat !== "none" ? `<span class="rep-ico" title="${REPEAT[o.repeat]}">${ICON.repeat}</span>` : "";
   return `<div class="occ ${past ? "past" : ""}" data-edit-rem="${o.id}" style="${o.color ? `--c:${o.color}` : ""}">
-    <span class="tm">${esc(o.time)}</span><span class="bar"></span>
+    <span class="tm">${esc(o.time)}</span>${markHtml(S.db.reminders.find((r) => r.id === o.id))}
     <span class="info"><b>${esc(o.title)}</b><small>${repIco}${REPEAT[o.repeat]}</small></span>
     ${showWhen ? `<span class="when">${rel(o.date)}</span>` : ""}
   </div>`;
@@ -258,7 +260,7 @@ VIEWS.today = async () => {
       <div class="clock" id="clock">${clockHtml()}</div>
     </div>
     ${important.length ? `<div class="important stagger">${important.map((r, i) => `<div class="card imp" style="--i:${i};${r.color ? `--c:${r.color}` : ""}">
-        <div class="imp-ico">${r.repeat === "yearly" ? "🎂" : "✦"}</div>
+        <div class="imp-ico">${esc(r.emoji || (r.repeat === "yearly" ? "🎂" : "✦"))}</div>
         <div class="imp-txt"><small>Dziś ważny dzień</small><b>${esc(r.title)}</b>${r.note ? `<span>${esc(r.note)}</span>` : ""}</div>
         <button class="btn primary" data-ack="${r.id}">Odhacz</button></div>`).join("")}</div>` : ""}
     ${soonHtml()}
@@ -388,6 +390,39 @@ async function librusRefresh() {
   await loadLibrus(); render();
 }
 
+// ───────── emoji ─────────
+const EMOJI_GRID = [
+  ["Okazje", "🎂 🎁 🎉 🥳 💐 💍 ❤️ 🎄 🐣 🎈 🍾 🕯️"],
+  ["Zdrowie", "💊 🩺 🦷 🏋️ 🏃 🧘 🚴 🏊 💧 🛏️ 🍎 😷"],
+  ["Szkoła i praca", "📚 📝 🏫 🎓 💼 💻 📞 ✉️ 📅 📊 🧪 🖊️"],
+  ["Dom", "🛒 🧹 🧺 🍽️ ☕ 🌱 🗑️ 🔑 🐕 🐈 🛠️ 💡"],
+  ["Pieniądze", "💸 💰 🧾 💳 🏦 📈"],
+  ["Podróże", "✈️ 🧳 🚆 🚗 ⛽ 🏖️ 🏔️ 🗺️"],
+  ["Rozrywka", "🎬 🎵 ⚽ 🎮 📖 🎨 🎤 🎟️"],
+  ["Inne", "⏰ ⭐ 🔥 ✅ ❗ 🌙 ☀️ 📌"],
+];
+const EMOJI_HINTS = [
+  [/urodzin|osiemnastk/, "🎂"], [/imienin/, "💐"], [/rocznic|ślub/, "💍"], [/lek|tablet|witamin|pigułk/, "💊"],
+  [/lekarz|wizyt|przychodn/, "🩺"], [/dentyst/, "🦷"], [/trening|siłown|gym/, "🏋️"], [/bieg/, "🏃"], [/basen|pływ/, "🏊"], [/rower/, "🚴"],
+  [/sprawdzian|kartkówk|egzamin|test/, "📝"], [/zadani|lekcj|nauk|szkoł/, "📚"], [/książ|czyta/, "📖"], [/zakup|sklep|lista/, "🛒"],
+  [/prezent/, "🎁"], [/spotkani|zebrani/, "🤝"], [/zadzwoń|telefon|rozmow/, "📞"], [/mail/, "✉️"],
+  [/rachun|opłat|czynsz|przelew|faktur/, "💸"], [/wypłat|pensj/, "💰"], [/samolot|lot |lotnisk/, "✈️"], [/podróż|wyjazd|wakacj|urlop/, "🧳"],
+  [/pociąg/, "🚆"], [/samoch|auto|przegląd|serwis|opon/, "🚗"], [/imprez|party|domówk/, "🎉"], [/kino|film|serial/, "🎬"],
+  [/koncert|muzyk|gitar|pianin/, "🎵"], [/mecz|piłk/, "⚽"], [/gra |gier|granie/, "🎮"], [/pies|psa|spacer/, "🐕"], [/kot/, "🐈"],
+  [/kwiat|podlać|podlewa/, "🌱"], [/sprząt|odkurz/, "🧹"], [/pranie|pralk/, "🧺"], [/obiad|kolacj|gotow/, "🍽️"], [/kaw/, "☕"],
+  [/wod|pić/, "💧"], [/spać|sen /, "🛏️"], [/wstać|budzik/, "⏰"], [/śmieci|kosz/, "🗑️"], [/fryzjer/, "💇"],
+  [/wigili|święt|boże narodzenie/, "🎄"], [/wielkanoc/, "🐣"], [/walentyn/, "❤️"],
+];
+function suggestEmoji(title) {
+  const t = " " + (title || "").toLowerCase() + " ";
+  for (const [re, e] of EMOJI_HINTS) if (re.test(t)) return e;
+  return "";
+}
+/** Kreska w kolorze albo emoji. */
+function markHtml(r, cls = "bar") {
+  return r && r.emoji ? `<span class="emo">${esc(r.emoji)}</span>` : `<span class="${cls}"></span>`;
+}
+
 // ───────── profil ─────────
 function myNick() { return S.account && S.db.profile && S.db.profile.nick ? S.db.profile.nick : ""; }
 function avatarHtml(size = "", fallback = "") {
@@ -431,7 +466,7 @@ function upcomingSoon() {
   const out = [], today = fromIso(todayIso());
   for (let n = 1; n <= horizon; n++) {
     const d = addDays(today, n), k = iso(d);
-    if (s.heads_up_birthdays !== false) for (const r of S.db.reminders) if (r.enabled && isCelebration(r.title) && occursOnJs(r, d)) out.push({ n, k, title: r.title, kind: "bday", color: r.color });
+    if (s.heads_up_birthdays !== false) for (const r of S.db.reminders) if (r.enabled && isCelebration(r.title) && occursOnJs(r, d)) out.push({ n, k, title: r.title, kind: "bday", color: r.color, emoji: r.emoji });
     if (s.heads_up_occasions !== false) for (const [m, dd, name] of GIFT) if (d.getMonth() + 1 === m && d.getDate() === dd) out.push({ n, k, title: name, kind: "occ" });
   }
   return out;
@@ -456,7 +491,7 @@ function soonHtml() {
   if (!list.length) return "";
   const when = (n) => (n === 1 ? "jutro" : n === 2 ? "pojutrze" : n === 7 ? "za tydzień" : `za ${n} dni`);
   return `<div class="soon stagger">${list.slice(0, 6).map((x, i) => `<div class="soon-item" style="--i:${i};${x.color ? `--c:${x.color}` : ""}">
-      <span class="soon-ico">${x.kind === "bday" ? "🎂" : "🎁"}</span>
+      <span class="soon-ico">${esc(x.emoji || (x.kind === "bday" ? "🎂" : "🎁"))}</span>
       <span class="soon-txt"><b>${esc(x.title)}</b><small>${cap(when(x.n))} · ${shortDate(fromIso(x.k))}</small></span></div>`).join("")}</div>`;
 }
 
@@ -554,7 +589,7 @@ async function monthView(c) {
     const sch = schoolBy[k] || [];
     const evs = [
       ...sch.map((x) => ({ title: (x.kind === "exam" ? "📝 " : "📘 ") + (x.subject || x.title), color: KIND[x.kind]?.color, tip: `${KIND[x.kind]?.label}: ${x.subject} ${x.title}` })),
-      ...list.map((o) => ({ title: o.title, color: o.color, tip: `${o.time} · ${o.title}` })),
+      ...list.map((o) => { const rr = S.db.reminders.find((r) => r.id === o.id); return { title: (rr && rr.emoji ? rr.emoji + " " : "") + o.title, color: o.color, tip: `${o.time} · ${o.title}` }; }),
     ];
     const hols = holidaysOn(k);
     const named = hols.filter((h) => !h.band);
@@ -732,7 +767,7 @@ VIEWS.reminders = async () => {
     const n = nextBy[r.id];
     const snd = r.ring ? S.db.sounds.find((s) => s.id === (r.sound || S.db.settings.default_sound)) : null;
     return `<div class="card rem ${r.enabled ? "" : "off"}" style="--i:${Math.min(i, 12)};${r.color ? `--c:${r.color}` : ""}">
-      <span class="cbar"></span>
+      ${markHtml(r, "cbar")}
       <div class="body" data-edit-rem="${r.id}">
         <b>${esc(r.title)}</b>
         <div class="meta"><span>${describe(r)} · ${esc(r.time)}</span>${snd ? `<span class="tag">♪ ${esc(snd.name)}</span>` : r.ring ? "" : `<span class="tag">🔕 ciche</span>`}${isImportant(r) ? `<span class="tag">✦ ważny dzień</span>` : ""}${r.note ? `<span>${esc(r.note.slice(0, 60))}</span>` : ""}</div>
@@ -791,12 +826,21 @@ function editReminder(r, date) {
   const isNew = !r;
   const now = new Date();
   const nextHour = `${pad((now.getHours() + 1) % 24)}:00`;
-  const m = r ? { ...r } : { id: "", title: "", note: "", date: date || todayIso(), time: nextHour, repeat: "none", sound: "", enabled: true, ring: false, important: null, ack: "", color: COLORS[0] };
+  const m = r ? { ...r } : { id: "", title: "", note: "", date: date || todayIso(), time: nextHour, repeat: "none", sound: "", enabled: true, ring: false, important: null, ack: "", emoji: "", color: COLORS[0] };
   const sounds = S.db.sounds;
   openModal(`
     <h2>${isNew ? "Nowe przypomnienie" : "Edytuj przypomnienie"}</h2>
     <div class="stack">
-      <input class="input title-input" id="rTitle" placeholder="Nazwa, np. Urodziny Ani" value="${esc(m.title)}">
+      <div class="title-row">
+        <button class="emo-btn" id="rEmoBtn" title="Ikona: emoji albo kreska">${m.emoji ? esc(m.emoji) : `<span class="cbar-mini"></span>`}</button>
+        <input class="input title-input" id="rTitle" placeholder="Nazwa, np. Urodziny Ani" value="${esc(m.title)}">
+      </div>
+      <div class="emo-hint" id="rEmoHint" hidden></div>
+      <div class="emo-panel" id="rEmoPanel" hidden>
+        <div class="emo-top"><button class="chip ${m.emoji ? "" : "on"}" data-emo="">— Kreska</button>
+          <input class="input emo-input" id="rEmoIn" maxlength="8" placeholder="lub wpisz / wklej emoji" value="${esc(m.emoji || "")}"></div>
+        ${EMOJI_GRID.map(([cat, list]) => `<div class="emo-cat"><small>${cat}</small><div class="emo-grid">${list.split(" ").map((e) => `<button class="emo-cell ${e === m.emoji ? "on" : ""}" data-emo="${e}">${e}</button>`).join("")}</div></div>`).join("")}
+      </div>
       <div class="grid2">
         <div class="field"><label>Data</label><input class="input" type="date" id="rDate" value="${m.date}"></div>
         <div class="field"><label>Godzina</label><input class="input" type="time" id="rTime" value="${m.time}"></div>
@@ -822,12 +866,32 @@ function editReminder(r, date) {
       <button class="btn primary" id="rSave">${isNew ? "Dodaj" : "Zapisz"}</button>
     </div>`,
     (dlg) => {
+      // ── emoji
+      let emoTouched = !!m.emoji;
+      const paintEmo = () => {
+        $("#rEmoBtn", dlg).innerHTML = m.emoji ? esc(m.emoji) : `<span class="cbar-mini" style="background:${m.color || "var(--acc)"}"></span>`;
+        $$("[data-emo]", dlg).forEach((b) => b.classList.toggle("on", b.dataset.emo === (m.emoji || "")));
+        const sug = suggestEmoji($("#rTitle", dlg).value);
+        const hint = $("#rEmoHint", dlg);
+        if (sug && sug !== m.emoji && !emoTouched) { hint.hidden = false; hint.innerHTML = `Podpowiedź: <button class="chip" data-emo-sug="${sug}">${sug} użyj</button>`; } else hint.hidden = true;
+      };
+      $("#rEmoBtn", dlg).addEventListener("click", () => { const p = $("#rEmoPanel", dlg); p.hidden = !p.hidden; });
+      $("#rEmoPanel", dlg).addEventListener("click", (e) => {
+        const b = e.target.closest("[data-emo]"); if (!b) return;
+        m.emoji = b.dataset.emo; emoTouched = true; $("#rEmoIn", dlg).value = m.emoji; paintEmo();
+        $("#rEmoPanel", dlg).hidden = true;
+      });
+      $("#rEmoIn", dlg).addEventListener("input", (e) => { m.emoji = e.target.value.trim(); emoTouched = true; paintEmo(); });
+      $("#rEmoHint", dlg).addEventListener("click", (e) => { const b = e.target.closest("[data-emo-sug]"); if (b) { m.emoji = b.dataset.emoSug; emoTouched = true; paintEmo(); } });
+      $("#rTitle", dlg).addEventListener("input", paintEmo);
+      paintEmo();
       let impTouched = m.important !== null && m.important !== undefined;
       bindSeg(dlg, "repeat", (v) => { m.repeat = v; if (!impTouched) $("#rImp", dlg).checked = v === "yearly"; });
       $("#rImp", dlg).addEventListener("change", () => (impTouched = true));
       $(".swatches", dlg).addEventListener("click", (e) => {
         const s = e.target.closest("[data-c]"); if (!s) return;
         m.color = s.dataset.c; $$(".sw", dlg).forEach((x) => x.classList.toggle("on", x === s));
+        if (!m.emoji) $("#rEmoBtn", dlg).innerHTML = `<span class="cbar-mini" style="background:${m.color}"></span>`;
       });
       $("#rPrev", dlg).addEventListener("click", () => api("preview_sound", { id: $("#rSound", dlg).value }));
       $("#rRing", dlg).addEventListener("change", (e) => {
@@ -985,6 +1049,11 @@ VIEWS.settings = async () => {
     <div class="view-head"><div><h1>Ustawienia</h1><div class="sub">Ferrnote działa w tle i pilnuje Twoich dzwonków.</div></div></div>
     <div class="settings stagger">
       <div class="card google-card" style="--i:0;grid-column:1/-1" id="googleCard">${googleCardHtml()}</div>
+      <div class="card" style="--i:0;grid-column:1/-1"><h3><span class="dot"></span>Wygląd <span class="act">${segHtml("tmode", [["dark", "Ciemny"], ["light", "Jasny"], ["system", "Jak w systemie"]], (S.db.profile || {}).mode || "dark")}</span></h3>
+        <div class="themes">${Object.entries(THEMES).map(([id, t]) => `<button class="theme ${id === ((S.db.profile || {}).theme || "ferrnote") ? "on" : ""}" data-theme="${id}">
+          <span class="theme-sw" style="background:linear-gradient(120deg, ${t.acc2}, ${t.mid} 52%, ${t.acc})"><i style="background:${t.bg}"></i></span><b>${esc(t.name)}</b></button>`).join("")}</div>
+        <div class="sub" style="color:var(--faint);font-size:12px;margin-top:8px">Motyw jest wspólny dla konta – zmieni się też na Twoich innych urządzeniach.</div>
+      </div>
       <div class="card" style="--i:0;grid-column:1/-1" id="librusCard">${librusCardHtml()}</div>
       <div class="card" style="--i:1"><h3><span class="dot"></span>${android ? "Aplikacja" : "System"}</h3>
         ${android ? "" : sw("autostart", "Uruchamiaj z Windowsem", "Startuje po cichu w zasobniku po włączeniu komputera")}
@@ -1054,6 +1123,17 @@ VIEWS.settings = async () => {
       $("#perm", el)?.addEventListener("click", () => api("android_setup", { force: true }));
       bindGoogle(el);
       bindLibrus(el);
+      const saveTheme = async (theme, mode) => {
+        applyTheme(theme, mode);
+        S.db.profile = { ...(S.db.profile || {}), theme, mode };
+        try { apply(await api("save_theme", { theme, mode })); } catch (e) { toast(String(e)); }
+      };
+      $$("[data-theme]", el).forEach((b) => b.addEventListener("click", () => {
+        $$("[data-theme]", el).forEach((x) => x.classList.toggle("on", x === b));
+        saveTheme(b.dataset.theme, (S.db.profile || {}).mode || "dark");
+        toast(`Motyw: ${THEMES[b.dataset.theme].name}`);
+      }));
+      bindSeg(el, "tmode", (v) => saveTheme((S.db.profile || {}).theme || "ferrnote", v));
       $("#toSounds", el)?.addEventListener("click", () => go("sounds"));
       $("#huDays", el)?.addEventListener("click", async (e) => {
         const b = e.target.closest("[data-hu]"); if (!b) return;

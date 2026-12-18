@@ -59,6 +59,9 @@ pub struct Reminder {
     /// dzień, w którym odhaczono („YYYY-MM-DD”)
     #[serde(default)]
     pub ack: String,
+    /// emoji zamiast kolorowej kreski (puste = kreska)
+    #[serde(default)]
+    pub emoji: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -194,6 +197,11 @@ pub struct Profile {
     pub avatar: String,
     #[serde(default)]
     pub stamp: i64,
+    /// motyw kolorów (ferrnote, ocean, las…) i tryb (dark, light, system) – wspólne dla konta
+    #[serde(default)]
+    pub theme: String,
+    #[serde(default)]
+    pub mode: String,
 }
 
 /// Okazje, przy których warto pomyśleć o prezencie (miesiąc, dzień, nazwa).
@@ -353,6 +361,15 @@ impl Reminder {
                 };
                 day.month() == d0.month() && day.day() == want
             }
+        }
+    }
+
+    /// Tytuł z emoji – do powiadomień.
+    pub fn label(&self) -> String {
+        if self.emoji.trim().is_empty() {
+            self.title.clone()
+        } else {
+            format!("{} {}", self.emoji.trim(), self.title)
         }
     }
 
@@ -587,7 +604,7 @@ impl Db {
                     let tkey = target.format(DATE_FMT).to_string();
                     if st.heads_up_birthdays {
                         for r in self.reminders.iter().filter(|r| r.enabled && is_celebration(&r.title) && r.occurs_on(target)) {
-                            out.push((at, format!("soon:{}:{}:{}", r.id, tkey, n), format!("{}: {}", when(n), r.title), "Pomyśl o życzeniach i prezencie 🎁".into()));
+                            out.push((at, format!("soon:{}:{}:{}", r.id, tkey, n), format!("{}: {}", when(n), r.label()), "Pomyśl o życzeniach i prezencie 🎁".into()));
                         }
                     }
                     if st.heads_up_occasions {

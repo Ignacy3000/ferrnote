@@ -253,7 +253,7 @@ fn schedule_native(app: &AppHandle) {
             items.push(NativeAlarm {
                 key: format!("{}@{}", r.id, fmt_dt(at)),
                 id: r.id.clone(),
-                title: r.title.clone(),
+                title: r.label(),
                 body: if r.note.trim().is_empty() { format!("Godzina {}", r.time) } else { r.note.clone() },
                 at_ms: local.timestamp_millis(),
                 sound: builtin_sound(&db, &r.sound),
@@ -291,7 +291,7 @@ fn schedule_native(app: &AppHandle) {
                     date: d.format(DATE_FMT).to_string(),
                     start_ms: start.timestamp_millis(),
                     id: r.id.clone(),
-                    title: r.title.clone(),
+                    title: r.label(),
                     body: if r.note.trim().is_empty() { "Dziś ważny dzień – otwórz Ferrnote, żeby odhaczyć".into() } else { r.note.clone() },
                 })
             })
@@ -362,22 +362,23 @@ fn fire(app: &AppHandle, r: &Reminder) {
         (st.sound_path(&db, &r.sound), db.settings.volume, db.settings.ring_seconds, db.settings.notifications)
     };
     let body = if r.note.trim().is_empty() { format!("Godzina {}", r.time) } else { r.note.clone() };
+    let label = r.label();
     if !r.ring {
         // ciche przypomnienie: tylko powiadomienie systemowe
-        toast(&r.title, &body);
+        toast(&label, &body);
         let _ = app.emit("alarm-fired", r.id.clone());
         return;
     }
     {
         let mut a = st.alarms.lock().unwrap();
         a.retain(|x| x.id != r.id);
-        a.push(AlarmItem { id: r.id.clone(), title: r.title.clone(), note: r.note.clone(), time: r.time.clone(), color: r.color.clone() });
+        a.push(AlarmItem { id: r.id.clone(), title: label.clone(), note: r.note.clone(), time: r.time.clone(), color: r.color.clone() });
     }
     if let Some(p) = path {
         st.play(p, vol, secs, true);
     }
     if notif {
-        toast(&r.title, &body);
+        toast(&label, &body);
     }
     open_alarm_window(app);
     let _ = app.emit("alarm-fired", r.id.clone());
@@ -421,7 +422,7 @@ fn scheduler(app: AppHandle) {
                     *shown = key;
                     let list: Vec<(String, String)> = {
                         let db = st.db.lock().unwrap();
-                        db.important_days(today, today).into_iter().map(|(_, r)| (r.title.clone(), r.note.clone())).collect()
+                        db.important_days(today, today).into_iter().map(|(_, r)| (r.label(), r.note.clone())).collect()
                     };
                     for (title, note) in list {
                         toast(&format!("Dziś: {title}"), if note.trim().is_empty() { "Ważny dzień – odhacz go w Ferrnote" } else { &note });
@@ -872,7 +873,8 @@ fn save_profile(app: AppHandle, st: State<'_, AppState>, nick: String, avatar: S
     }
     {
         let mut db = st.db.lock().unwrap();
-        db.profile = Profile { nick: nick.clone(), avatar, stamp: now_ms() };
+        let (theme, mode) = (db.profile.theme.clone(), db.profile.mode.clone());
+        db.profile = Profile { nick: nick.clone(), avatar, stamp: now_ms(), theme, mode };
         st.save(&db)?;
     }
     let mut p = read_profiles(&st.root);
@@ -882,6 +884,23 @@ fn save_profile(app: AppHandle, st: State<'_, AppState>, nick: String, avatar: S
         k.thumb = thumb;
     }
     write_profiles(&st.root, &p);
+    after_data_change(&app, true);
+    Ok(st.snapshot())
+}
+
+/// Motyw kolorów – wspólny dla konta (synchronizowany razem z profilem).
+#[tauri::command]
+fn save_theme(app: AppHandle, st: State<'_, AppState>, theme: String, mode: String) -> Result<Snapshot, String> {
+    {
+        let mut db = st.db.lock().unwrap();
+        db.profile.theme = theme.chars().take(20).collect();
+        db.profile.mode = match mode.as_str() {
+            "light" | "system" => mode,
+            _ => "dark".into(),
+        };
+        db.profile.stamp = now_ms();
+        st.save(&db)?;
+    }
     after_data_change(&app, true);
     Ok(st.snapshot())
 }
@@ -1428,6 +1447,7 @@ pub fn run() {
             next_occurrences,
             ack_day,
             save_profile,
+            save_theme,
             day_info,
             import_sound,
             delete_sound,
