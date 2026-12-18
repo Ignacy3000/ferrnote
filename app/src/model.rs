@@ -49,6 +49,9 @@ pub struct Reminder {
     /// znacznik ostatniej zmiany (ms) – do synchronizacji
     #[serde(default)]
     pub updated: i64,
+    /// true = dzwonek, false = ciche powiadomienie
+    #[serde(default = "yes")]
+    pub ring: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -92,6 +95,10 @@ pub struct Settings {
     pub autostart: bool,
     pub notifications: bool,
     pub reduce_motion: bool,
+    /// Librus: przypominaj dzień wcześniej o sprawdzianach i zadaniach
+    pub school_remind: bool,
+    pub school_remind_time: String,
+    pub school_ring: bool,
 }
 
 impl Default for Settings {
@@ -105,6 +112,9 @@ impl Default for Settings {
             autostart: true,
             notifications: true,
             reduce_motion: false,
+            school_remind: true,
+            school_remind_time: "18:00".into(),
+            school_ring: false,
         }
     }
 }
@@ -128,6 +138,53 @@ pub struct Db {
     /// usunięte notatki/przypomnienia: id -> kiedy (ms)
     #[serde(default)]
     pub deleted: BTreeMap<String, i64>,
+    #[serde(default)]
+    pub school: School,
+}
+
+/// Sprawdzian/kartkówka (kind = "exam") albo zadanie domowe (kind = "homework") z Librusa.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct SchoolItem {
+    pub id: String,
+    pub kind: String,
+    /// dzień sprawdzianu / termin oddania, "YYYY-MM-DD"
+    pub date: String,
+    #[serde(default)]
+    pub time: String,
+    #[serde(default)]
+    pub subject: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub text: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct SchoolLesson {
+    pub date: String,
+    #[serde(default)]
+    pub no: i64,
+    pub from: String,
+    pub to: String,
+    #[serde(default)]
+    pub subject: String,
+    #[serde(default)]
+    pub teacher: String,
+    #[serde(default)]
+    pub substitution: bool,
+    #[serde(default)]
+    pub cancelled: bool,
+}
+
+/// Dane z Librusa – tylko na tym urządzeniu (nie trafiają na Google Drive).
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct School {
+    #[serde(default)]
+    pub updated: String,
+    #[serde(default)]
+    pub items: Vec<SchoolItem>,
+    #[serde(default)]
+    pub lessons: Vec<SchoolLesson>,
 }
 
 /// To, co trafia na Google Drive (bez ustawień i dźwięków – te są per urządzenie).
@@ -375,6 +432,34 @@ impl Db {
         }
     }
 
+    /// Przypomnienia o sprawdzianach i zadaniach: dzień wcześniej o ustalonej godzinie.
+    /// Zwraca (kiedy, klucz, tytuł, treść) dla momentów w przedziale (from, to].
+    pub fn school_alarms(&self, from: NaiveDateTime, to: NaiveDateTime) -> Vec<(NaiveDateTime, String, String, String)> {
+        let mut out = Vec::new();
+        if !self.settings.school_remind {
+            return out;
+        }
+        let Some(t) = parse_time(&self.settings.school_remind_time) else { return out };
+        for it in &self.school.items {
+            let Some(d) = parse_date(&it.date) else { continue };
+            let at = (d - Duration::days(1)).and_time(t);
+            if at <= from || at > to {
+                continue;
+            }
+            let subj = if it.subject.is_empty() { String::new() } else { format!(" – {}", it.subject) };
+            let (title, body) = if it.kind == "exam" {
+                let what = if it.title.is_empty() { "Sprawdzian".to_string() } else { it.title.clone() };
+                (format!("Jutro: {what}{subj}"), it.text.clone())
+            } else {
+                let what = if it.title.is_empty() { it.text.clone() } else { it.title.clone() };
+                (format!("Na jutro: zadanie{subj}"), what)
+            };
+            out.push((at, format!("school:{}@{}", it.id, fmt_dt(at)), title, body));
+        }
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
     pub fn occurrences(&self, from: NaiveDate, to: NaiveDate) -> Vec<Occurrence> {
         let mut out = Vec::new();
         if to < from || (to - from).num_days() > 800 {
@@ -511,6 +596,24 @@ mod tests {
         phone.merge(&pc.to_sync(), now);
         assert!(phone.days.get("2026-12-18").is_none());
         assert_eq!(phone.to_sync(), pc.to_sync());
+    }
+
+    #[test]
+    fn school_reminders() {
+        let mut db = Db::default();
+        db.school.items.push(SchoolItem { id: "ex-1".into(), kind: "exam".into(), date: "2026-12-21".into(), subject: "Matematyka".into(), title: "Sprawdzian".into(), ..Default::default() });
+        db.school.items.push(SchoolItem { id: "hw-2".into(), kind: "homework".into(), date: "2026-12-22".into(), subject: "Fizyka".into(), title: "Zad. 5-8".into(), ..Default::default() });
+        let a = db.school_alarms(dt("2026-12-20T00:00"), dt("2026-12-22T00:00"));
+        assert_eq!(a.len(), 2);
+        assert_eq!(a[0].0, dt("2026-12-20T18:00"));
+        assert_eq!(a[0].2, "Jutro: Sprawdzian – Matematyka");
+        assert_eq!(a[1].2, "Na jutro: zadanie – Fizyka");
+        assert!(db.school_alarms(dt("2026-12-20T18:00"), dt("2026-12-20T19:00")).is_empty());
+        db.settings.school_remind = false;
+        assert!(db.school_alarms(dt("2026-12-20T00:00"), dt("2026-12-22T00:00")).is_empty());
+        // stare dane bez pola ring dzwonią jak dawniej
+        let r: Reminder = serde_json::from_str(r#"{"title":"a","date":"2026-01-01","time":"08:00"}"#).unwrap();
+        assert!(r.ring);
     }
 
     #[test]

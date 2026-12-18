@@ -27,6 +27,7 @@ class AlarmArg {
     var body: String = ""
     var atMs: Long = 0
     var sound: String = "krysztal"
+    var ring: Boolean = true
 }
 
 @InvokeArg
@@ -58,7 +59,7 @@ class FerrnotePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun schedule(invoke: Invoke) {
         val args = invoke.parseArgs(ScheduleArgs::class.java)
-        val items = args.alarms.map { Alarms.Item(it.key, it.id, it.title, it.body, it.atMs, it.sound) }
+        val items = args.alarms.map { Alarms.Item(it.key, it.id, it.title, it.body, it.atMs, it.sound, it.ring) }
         Alarms.schedule(activity.applicationContext, items, args.snoozeMinutes)
         val r = JSObject()
         r.put("count", items.size)
@@ -134,6 +135,7 @@ class FerrnotePlugin(private val activity: Activity) : Plugin(activity) {
             .putExtra("title", "Test dzwonka")
             .putExtra("body", "Tak będzie wyglądać Twoje przypomnienie.")
             .putExtra("sound", args.sound)
+            .putExtra("ring", true)
         Alarms.show(activity.applicationContext, i)
         invoke.resolve()
     }

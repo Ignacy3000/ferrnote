@@ -2,6 +2,7 @@
 
 #[cfg(desktop)]
 mod audio;
+mod librus;
 pub mod model;
 mod sync;
 
@@ -19,6 +20,7 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_ferrnote_native::{AlarmItem as NativeAlarm, NativeExt};
 use tauri_plugin_opener::OpenerExt;
 
+use librus::Librus;
 use model::*;
 use sync::Sync;
 
@@ -58,7 +60,10 @@ pub struct AlarmItem {
 
 pub struct AppState {
     pub db: Mutex<Db>,
-    data_path: PathBuf,
+    data_path: Mutex<PathBuf>,
+    root: PathBuf,
+    #[cfg(desktop)]
+    school_check: Mutex<chrono::NaiveDateTime>,
     sounds_dir: PathBuf,
     #[cfg(desktop)]
     audio: Mutex<std::sync::mpsc::Sender<AudioCmd>>,
@@ -71,6 +76,46 @@ struct Snapshot {
     version: &'static str,
     now: String,
     platform: &'static str,
+    account: Option<ProfileInfo>,
+}
+
+/// Konta zapamiętane na tym urządzeniu (profiles.json w głównym folderze danych).
+#[derive(Serialize, serde::Deserialize, Clone, Default)]
+struct Profiles {
+    #[serde(default)]
+    active: String,
+    #[serde(default)]
+    known: Vec<ProfileInfo>,
+}
+
+#[derive(Serialize, serde::Deserialize, Clone, Debug)]
+pub struct ProfileInfo {
+    id: String,
+    provider: String,
+    email: String,
+    #[serde(default)]
+    logged_in: bool,
+}
+
+fn profiles_path(root: &Path) -> PathBuf {
+    root.join("profiles.json")
+}
+fn read_profiles(root: &Path) -> Profiles {
+    fs::read_to_string(profiles_path(root)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+fn write_profiles(root: &Path, p: &Profiles) {
+    let _ = fs::write(profiles_path(root), serde_json::to_string_pretty(p).unwrap_or_default());
+}
+fn profile_dir(root: &Path, id: &str) -> PathBuf {
+    if id.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join("accounts").join(id)
+    }
+}
+fn profile_id(a: &sync::Auth) -> String {
+    let raw = if a.provider == "email" { format!("e-{}", a.user_id) } else { format!("g-{}", a.email.to_lowercase()) };
+    raw.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' }).collect()
 }
 
 static COUNTER: AtomicU32 = AtomicU32::new(0);
@@ -97,13 +142,16 @@ const PLATFORM: &str = if cfg!(target_os = "android") {
 impl AppState {
     pub(crate) fn save(&self, db: &Db) -> Result<(), String> {
         let json = serde_json::to_string_pretty(db).map_err(|e| e.to_string())?;
-        let tmp = self.data_path.with_extension("json.tmp");
+        let path = self.data_path.lock().unwrap().clone();
+        let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, json).map_err(|e| e.to_string())?;
-        fs::rename(&tmp, &self.data_path).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
         Ok(())
     }
     fn snapshot(&self) -> Snapshot {
-        Snapshot { db: self.db.lock().unwrap().clone(), version: VERSION, now: fmt_dt(now_naive()), platform: PLATFORM }
+        let p = read_profiles(&self.root);
+        let account = p.known.iter().find(|k| k.id == p.active).cloned();
+        Snapshot { db: self.db.lock().unwrap().clone(), version: VERSION, now: fmt_dt(now_naive()), platform: PLATFORM, account }
     }
     #[cfg(desktop)]
     fn sound_path(&self, db: &Db, id: &str) -> Option<PathBuf> {
@@ -201,10 +249,23 @@ fn schedule_native(app: &AppHandle) {
                 body: if r.note.trim().is_empty() { format!("Godzina {}", r.time) } else { r.note.clone() },
                 at_ms: local.timestamp_millis(),
                 sound: builtin_sound(&db, &r.sound),
+                ring: r.ring,
             });
             if items.len() >= 400 {
                 break;
             }
+        }
+        for (at, key, title, body) in db.school_alarms(now, now + chrono::Duration::days(45)) {
+            let Some(local) = at.and_local_timezone(Local).earliest() else { continue };
+            items.push(NativeAlarm {
+                key,
+                id: "school".into(),
+                title,
+                body,
+                at_ms: local.timestamp_millis(),
+                sound: builtin_sound(&db, ""),
+                ring: db.settings.school_ring,
+            });
         }
         (items, db.settings.snooze_minutes)
     };
@@ -271,6 +332,13 @@ fn fire(app: &AppHandle, r: &Reminder) {
         let db = st.db.lock().unwrap();
         (st.sound_path(&db, &r.sound), db.settings.volume, db.settings.ring_seconds, db.settings.notifications)
     };
+    let body = if r.note.trim().is_empty() { format!("Godzina {}", r.time) } else { r.note.clone() };
+    if !r.ring {
+        // ciche przypomnienie: tylko powiadomienie systemowe
+        toast(&r.title, &body);
+        let _ = app.emit("alarm-fired", r.id.clone());
+        return;
+    }
     {
         let mut a = st.alarms.lock().unwrap();
         a.retain(|x| x.id != r.id);
@@ -280,7 +348,6 @@ fn fire(app: &AppHandle, r: &Reminder) {
         st.play(p, vol, secs, true);
     }
     if notif {
-        let body = if r.note.trim().is_empty() { format!("Godzina {}", r.time) } else { r.note.clone() };
         toast(&r.title, &body);
     }
     open_alarm_window(app);
@@ -316,7 +383,23 @@ fn scheduler(app: AppHandle) {
                     let _ = st.save(&db);
                 }
             }
-            for r in &due {
+            let school: Vec<Reminder> = {
+                let mut last = st.school_check.lock().unwrap();
+                let db = st.db.lock().unwrap();
+                let list = db.school_alarms(*last, now);
+                *last = now;
+                list.into_iter()
+                    .map(|(at, key, title, body)| Reminder {
+                        id: key,
+                        title,
+                        note: body,
+                        time: at.format("%H:%M").to_string(),
+                        ring: db.settings.school_ring,
+                        ..Default::default()
+                    })
+                    .collect()
+            };
+            for r in due.iter().chain(school.iter()) {
                 fire(&app, r);
             }
             if !due.is_empty() {
@@ -604,6 +687,7 @@ fn test_alarm(app: AppHandle) {
             title: "Test dzwonka".into(),
             note: "Tak będzie wyglądać Twoje przypomnienie.".into(),
             time: Local::now().format("%H:%M").to_string(),
+            ring: true,
             ..Default::default()
         };
         fire(&app, &r);
@@ -690,7 +774,74 @@ fn quit_app(app: AppHandle) {
     app.exit(0);
 }
 
-// ───────────────────────── komendy: Google ─────────────────────────
+// ───────────────────────── konta ─────────────────────────
+
+/// Przełącza aplikację na dane konta `id` ("" = bez konta).
+/// adopt_guest: przenieś dane spoza konta do nowego konta (pierwsze konto na urządzeniu).
+fn activate(app: &AppHandle, id: &str, adopt_guest: bool) -> Result<(), String> {
+    let st = app.state::<AppState>();
+    let root = st.root.clone();
+    let dir = profile_dir(&root, id);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let new_path = dir.join("ferrnote.json");
+    let is_new = !new_path.exists();
+    let (settings, sounds) = {
+        let db = st.db.lock().unwrap();
+        (db.settings.clone(), db.sounds.clone())
+    };
+    let mut newdb = if is_new && adopt_guest && !id.is_empty() {
+        let guest_path = root.join("ferrnote.json");
+        let g = load_db(&guest_path);
+        // dane bez konta trafiają do pierwszego konta, a „gość” zaczyna od zera
+        let empty = Db { settings: settings.clone(), sounds: sounds.clone(), ..Default::default() };
+        let _ = fs::write(&guest_path, serde_json::to_string_pretty(&empty).unwrap_or_default());
+        g
+    } else {
+        load_db(&new_path)
+    };
+    newdb.migrate();
+    if is_new {
+        newdb.settings = settings;
+    }
+    newdb.sounds = sounds;
+    {
+        let mut db = st.db.lock().unwrap();
+        *db = newdb;
+        *st.data_path.lock().unwrap() = new_path;
+        st.save(&db)?;
+    }
+    #[cfg(desktop)]
+    {
+        *st.school_check.lock().unwrap() = now_naive();
+    }
+    app.state::<Sync>().set_dir(dir.clone());
+    app.state::<Librus>().set_dir(dir);
+    let mut p = read_profiles(&root);
+    p.active = id.to_string();
+    write_profiles(&root, &p);
+    after_data_change(app, false);
+    Ok(())
+}
+
+/// Po udanym logowaniu: przełącz na folder konta, zapisz sesję, zsynchronizuj.
+fn finish_login(app: &AppHandle, auth: sync::Auth) -> Result<String, String> {
+    let id = profile_id(&auth);
+    let root = app.state::<AppState>().root.clone();
+    let mut p = read_profiles(&root);
+    let first = p.known.is_empty();
+    activate(app, &id, first)?;
+    app.state::<Sync>().save_auth(&auth);
+    p = read_profiles(&root);
+    p.known.retain(|k| k.id != id);
+    p.known.push(ProfileInfo { id: id.clone(), provider: auth.provider.clone(), email: auth.email.clone(), logged_in: true });
+    p.active = id;
+    write_profiles(&root, &p);
+    let a = app.clone();
+    std::thread::spawn(move || {
+        let _ = a.state::<Sync>().sync_now(&a);
+    });
+    Ok(auth.email)
+}
 
 #[tauri::command]
 fn google_status(s: State<'_, Sync>) -> sync::SyncStatus {
@@ -698,30 +849,113 @@ fn google_status(s: State<'_, Sync>) -> sync::SyncStatus {
 }
 
 #[tauri::command]
+fn accounts(st: State<'_, AppState>) -> Profiles {
+    let mut p = read_profiles(&st.root);
+    for k in p.known.iter_mut() {
+        k.logged_in = profile_dir(&st.root, &k.id).join("auth.json").exists();
+    }
+    p
+}
+
+#[tauri::command]
 async fn google_login(app: AppHandle) -> Result<String, String> {
     let a = app.clone();
-    let email = tauri::async_runtime::spawn_blocking(move || {
+    let auth = tauri::async_runtime::spawn_blocking(move || {
         let opener = a.clone();
-        a.state::<Sync>().login(move |url| opener.opener().open_url(url, None::<&str>).map_err(|e| e.to_string()))
+        a.state::<Sync>().login_google(move |url| opener.opener().open_url(url, None::<&str>).map_err(|e| e.to_string()))
     })
     .await
     .map_err(|e| e.to_string())??;
     #[cfg(desktop)]
     show_main(&app);
+    finish_login(&app, auth)
+}
+
+/// Zwraca e-mail po zalogowaniu albo "confirm", gdy trzeba potwierdzić adres.
+#[tauri::command]
+async fn email_login(app: AppHandle, email: String, password: String, register: bool) -> Result<String, String> {
     let a = app.clone();
-    let _ = tauri::async_runtime::spawn_blocking(move || a.state::<Sync>().sync_now(&a)).await;
-    Ok(email)
+    let auth = tauri::async_runtime::spawn_blocking(move || a.state::<Sync>().login_email(&email, &password, register))
+        .await
+        .map_err(|e| e.to_string())??;
+    match auth {
+        Some(auth) => finish_login(&app, auth),
+        None => Ok("confirm".into()),
+    }
 }
 
 #[tauri::command]
-fn google_logout(s: State<'_, Sync>) {
-    s.logout();
+async fn password_reset(app: AppHandle, email: String) -> Result<(), String> {
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || a.state::<Sync>().reset_password(&email)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn account_logout(app: AppHandle) -> Result<(), String> {
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // ostatnia synchronizacja przed wylogowaniem
+        let _ = a.state::<Sync>().sync_now(&a);
+        a.state::<Sync>().logout();
+        activate(&a, "", false)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Przełącz na inne zalogowane konto ("" = bez konta).
+#[tauri::command]
+async fn account_switch(app: AppHandle, id: String) -> Result<(), String> {
+    let root = app.state::<AppState>().root.clone();
+    if !id.is_empty() && !profile_dir(&root, &id).join("auth.json").exists() {
+        return Err("To konto jest wylogowane – zaloguj się ponownie".into());
+    }
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || activate(&a, &id, false)).await.map_err(|e| e.to_string())?
+}
+
+/// Usuń konto z tego urządzenia (dane zostają w chmurze).
+#[tauri::command]
+fn account_forget(st: State<'_, AppState>, id: String) -> Result<(), String> {
+    let mut p = read_profiles(&st.root);
+    if p.active == id || id.is_empty() {
+        return Err("Najpierw przełącz się na inne konto".into());
+    }
+    let _ = fs::remove_dir_all(profile_dir(&st.root, &id));
+    p.known.retain(|k| k.id != id);
+    write_profiles(&st.root, &p);
+    Ok(())
 }
 
 #[tauri::command]
 async fn sync_now(app: AppHandle) -> Result<bool, String> {
     let a = app.clone();
     tauri::async_runtime::spawn_blocking(move || a.state::<Sync>().sync_now(&a)).await.map_err(|e| e.to_string())?
+}
+
+// ───────────────────────── Librus ─────────────────────────
+
+#[tauri::command]
+fn librus_status(app: AppHandle) -> librus::LibrusStatus {
+    let school = app.state::<AppState>().db.lock().unwrap().school.clone();
+    app.state::<Librus>().status(&school)
+}
+
+#[tauri::command]
+async fn librus_connect(app: AppHandle, login: String, password: String) -> Result<(), String> {
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || a.state::<Librus>().connect(&a, login, password)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn librus_refresh(app: AppHandle) -> Result<(), String> {
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || a.state::<Librus>().refresh(&a)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn librus_disconnect(app: AppHandle) {
+    app.state::<Librus>().disconnect(&app);
 }
 
 // ───────────────────────── komendy: Android ─────────────────────────
@@ -851,7 +1085,15 @@ pub fn run() {
             let dir = app.path().app_data_dir()?;
             let sounds_dir = dir.join("sounds");
             fs::create_dir_all(&sounds_dir)?;
-            let data_path = dir.join("ferrnote.json");
+            // aktywne konto (albo dane bez konta w głównym folderze)
+            let profiles = read_profiles(&dir);
+            let mut active = profiles.active.clone();
+            if !active.is_empty() && !profile_dir(&dir, &active).join("ferrnote.json").exists() {
+                active.clear();
+            }
+            let pdir = profile_dir(&dir, &active);
+            fs::create_dir_all(&pdir)?;
+            let data_path = pdir.join("ferrnote.json");
             let mut db = load_db(&data_path);
             db.migrate();
 
@@ -878,7 +1120,10 @@ pub fn run() {
             let autostart = db.settings.autostart;
             let state = AppState {
                 db: Mutex::new(db),
-                data_path,
+                data_path: Mutex::new(data_path),
+                root: dir.clone(),
+                #[cfg(desktop)]
+                school_check: Mutex::new(now_naive()),
                 sounds_dir,
                 #[cfg(desktop)]
                 audio: Mutex::new(audio::spawn()),
@@ -889,7 +1134,8 @@ pub fn run() {
                 let _ = state.save(&db);
             }
             app.manage(state);
-            app.manage(Sync::new(dir.clone()));
+            app.manage(Sync::new(dir.clone(), pdir.clone()));
+            app.manage(Librus::new(pdir.clone()));
 
             #[cfg(desktop)]
             {
@@ -930,7 +1176,8 @@ pub fn run() {
                 }
                 scheduler(handle.clone());
             }
-            sync::spawn_worker(handle);
+            sync::spawn_worker(handle.clone());
+            librus::spawn_worker(handle);
             Ok(())
         });
 
@@ -973,9 +1220,18 @@ pub fn run() {
             win_close,
             quit_app,
             google_status,
+            accounts,
             google_login,
-            google_logout,
+            email_login,
+            password_reset,
+            account_logout,
+            account_switch,
+            account_forget,
             sync_now,
+            librus_status,
+            librus_connect,
+            librus_refresh,
+            librus_disconnect,
             android_setup,
             check_update,
             install_update,

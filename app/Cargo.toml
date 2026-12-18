@@ -1,6 +1,6 @@
 [package]
 name = "ferrnote"
-version = "1.1.0"
+version = "1.2.0"
 description = "Ferrnote – notatki, kalendarz i dzwonki"
 edition = "2021"
 
@@ -25,7 +25,7 @@ tauri-plugin-ferrnote-native = { path = "../plugins/ferrnote-native" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }
-ureq = { version = "2", features = ["json"] }
+ureq = { version = "2", features = ["json", "cookies"] }
 sha2 = "0.10"
 base64 = "0.22"
 getrandom = "0.2"

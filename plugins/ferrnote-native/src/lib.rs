@@ -16,6 +16,8 @@ pub struct AlarmItem {
     pub body: String,
     pub at_ms: i64,
     pub sound: String,
+    /// false = ciche powiadomienie bez dzwonka
+    pub ring: bool,
 }
 
 pub struct Native<R: Runtime> {

@@ -21,6 +21,7 @@ import org.json.JSONObject
 object Alarms {
     private const val PREFS = "ferrnote_alarms"
     private const val CHANNEL_PREFIX = "ferrnote_alarm_"
+    private const val CHANNEL_SILENT = "ferrnote_silent"
     const val ACTION_FIRE = "pl.ferrnote.ALARM"
     const val ACTION_SNOOZE = "pl.ferrnote.SNOOZE"
     const val ACTION_DISMISS = "pl.ferrnote.DISMISS"
@@ -42,16 +43,18 @@ object Alarms {
         val title: String,
         val body: String,
         val atMs: Long,
-        val sound: String
+        val sound: String,
+        val ring: Boolean = true
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("key", key).put("id", id).put("title", title)
-            .put("body", body).put("atMs", atMs).put("sound", sound)
+            .put("body", body).put("atMs", atMs).put("sound", sound).put("ring", ring)
 
         companion object {
             fun fromJson(o: JSONObject) = Item(
                 o.optString("key"), o.optString("id"), o.optString("title"),
-                o.optString("body"), o.optLong("atMs"), o.optString("sound", "krysztal")
+                o.optString("body"), o.optLong("atMs"), o.optString("sound", "krysztal"),
+                o.optBoolean("ring", true)
             )
         }
     }
@@ -74,6 +77,13 @@ object Alarms {
             .setUsage(AudioAttributes.USAGE_ALARM)
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
+        if (nm.getNotificationChannel(CHANNEL_SILENT) == null) {
+            val ch = NotificationChannel(CHANNEL_SILENT, "Ciche przypomnienia", NotificationManager.IMPORTANCE_DEFAULT)
+            ch.description = "Przypomnienia Ferrnote bez dzwonka"
+            ch.setSound(null, null)
+            ch.enableVibration(false)
+            nm.createNotificationChannel(ch)
+        }
         for (s in SOUNDS.keys) {
             val id = channelId(s)
             if (nm.getNotificationChannel(id) != null) continue
@@ -96,6 +106,7 @@ object Alarms {
             .putExtra("title", item.title)
             .putExtra("body", item.body)
             .putExtra("sound", item.sound)
+            .putExtra("ring", item.ring)
 
     private fun flags(extra: Int) = extra or PendingIntent.FLAG_IMMUTABLE
 
@@ -172,7 +183,8 @@ object Alarms {
             intent.getStringExtra("title") ?: "Ferrnote",
             intent.getStringExtra("body") ?: "",
             at,
-            intent.getStringExtra("sound") ?: "krysztal"
+            intent.getStringExtra("sound") ?: "krysztal",
+            intent.getBooleanExtra("ring", true)
         )
         setOne(ctx, am, item)
         val p = prefs(ctx)
@@ -199,6 +211,7 @@ object Alarms {
         val title = intent.getStringExtra("title") ?: "Ferrnote"
         val body = intent.getStringExtra("body") ?: ""
         val sound = intent.getStringExtra("sound") ?: "krysztal"
+        val ring = intent.getBooleanExtra("ring", true)
         val notifId = key.hashCode()
 
         val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.apply {
@@ -216,6 +229,23 @@ object Alarms {
         val snoozePi = action(ACTION_SNOOZE, notifId + 1)
         val dismissPi = action(ACTION_DISMISS, notifId + 2)
 
+        if (!ring) {
+            // ciche przypomnienie: zwykłe powiadomienie, bez dzwonka i pełnego ekranu
+            val quiet = NotificationCompat.Builder(ctx, CHANNEL_SILENT)
+                .setSmallIcon(R.drawable.ic_ferrnote_bell)
+                .setColor(0xFF8B3DFF.toInt())
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setContentIntent(contentPi)
+                .setAutoCancel(true)
+                .addAction(0, "Odłóż ${snoozeMinutes(ctx)} min", snoozePi)
+                .build()
+            ctx.getSystemService(NotificationManager::class.java)?.notify(notifId, quiet)
+            return
+        }
         val b = NotificationCompat.Builder(ctx, channelId(sound))
             .setSmallIcon(R.drawable.ic_ferrnote_bell)
             .setColor(0xFFE11D48.toInt())

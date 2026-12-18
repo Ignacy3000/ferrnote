@@ -6,6 +6,7 @@
 # Sekrety repozytorium (Settings → Secrets and variables → Actions):
 #   GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET   – klient OAuth „Aplikacja komputerowa” z Google Cloud
 #   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD – klucz podpisu APK (zawsze ten sam!)
+#   SUPABASE_URL, SUPABASE_ANON_KEY – konta e-mail (Supabase → Project Settings → API)
 name: release
 on:
   push:
@@ -19,6 +20,8 @@ permissions:
 env:
   FERRNOTE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
   FERRNOTE_GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+  FERRNOTE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  FERRNOTE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
   FERRNOTE_UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download/latest.json
   IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/') || (github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[release]')) }}
 

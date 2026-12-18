@@ -27,6 +27,21 @@ Skróty: `Ctrl+N` to nowe przypomnienie (w Zapiskach: nowy zapisek), `Esc` zamyk
 
 Dane są zapisywane w `%APPDATA%\pl.ferrnote.app\ferrnote.json`, a Twoje dźwięki w podfolderze `sounds`.
 
+## Konta
+
+Każda osoba ma własne konto, a każde konto ma własne notatki, przypomnienia, kalendarz i Librusa. Na jednym urządzeniu można trzymać kilka kont i przełączać się między nimi w Ustawieniach. Dane konta, z którego się wylogowano, nie są widoczne, dopóki ktoś nie zaloguje się ponownie. Za pierwszym logowaniem na urządzeniu dotychczasowe notatki trafiają do tego konta.
+
+- **E-mail + hasło:** serwer Supabase (darmowy plan). Konfiguracja: załóż projekt na supabase.com, w SQL Editor uruchom `supabase/setup.sql`, a w Authentication → Providers → Email możesz wyłączyć „Confirm email”, żeby nie trzeba było klikać linku. Z Project Settings → API skopiuj Project URL i klucz `anon` do sekretów `SUPABASE_URL` i `SUPABASE_ANON_KEY`.
+- **Google:** dane w ukrytym folderze na Dysku Google tej osoby (konfiguracja poniżej).
+
+## Librus
+
+W Ustawieniach → Librus wpisz login i hasło do Librusa Synergia. Ferrnote pobiera co 3 godziny sprawdziany i kartkówki, zadania domowe oraz plan lekcji na ten i przyszły tydzień. Pokazuje je w widoku **Szkoła**, w kalendarzu i na ekranie Dziś, a dzień wcześniej (domyślnie o 18:00) przypomina o sprawdzianach i zadaniach na jutro. Hasło zostaje na urządzeniu, w folderze konta. Integracja korzysta z nieoficjalnego API, więc gdy Librus coś zmieni, może wymagać poprawki.
+
+## Ciche przypomnienia
+
+Każde przypomnienie ma przełącznik **Dzwonek**. Wyłączony oznacza zwykłe powiadomienie bez dźwięku. Nowe przypomnienia są domyślnie ciche.
+
 ## Konto Google i synchronizacja
 
 W Ustawieniach kliknij **Zaloguj przez Google**. Dane (notatki dni, zapiski, przypomnienia) trafiają do ukrytego folderu aplikacji na Twoim Google Drive (zakres `drive.appdata`). Ferrnote nie widzi innych plików z Drive'a. Synchronizacja rusza kilka sekund po każdej zmianie, co 5 minut i po otwarciu aplikacji na telefonie. Gdy to samo zmienisz na dwóch urządzeniach, wygrywa nowsza zmiana, a usunięte rzeczy nie wracają. Ustawienia i własne dźwięki zostają osobno na każdym urządzeniu.

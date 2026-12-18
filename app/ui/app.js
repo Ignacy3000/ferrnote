@@ -64,17 +64,21 @@ const ICON = {
   repeat: I('<path d="M17 2.5l3 3-3 3"/><path d="M4 11.5V10a4.5 4.5 0 0 1 4.5-4.5H20M7 21.5l-3-3 3-3"/><path d="M20 12.5V14a4.5 4.5 0 0 1-4.5 4.5H4"/>'),
   upload: I('<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/>'),
   star: I('<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/>'),
+  school: I('<path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c0 1.5 2.7 3 6 3s6-1.5 6-3v-5"/><path d="M22 9v6"/>'),
+  bellOff: I('<path d="M6 16V11a6 6 0 0 1 9.5-4.9M18 11v5l1.5 2H8"/><path d="M10 20.5a2 2 0 0 0 4 0M3 3l18 18"/>'),
+  user: I('<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>'),
   power: I('<path d="M12 3v9"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/>'),
 };
 const COLORS = ["#e11d48", "#ff4d79", "#c026d3", "#8b3dff", "#6366f1", "#38bdf8", "#10b981", "#f59e0b"];
 
 // ───────── stan ─────────
-const S = { db: null, version: "", platform: "windows", google: null, update: null, view: "today", cal: null, rem: { filter: "all", q: "" }, noteQ: "", playing: null };
+const S = { db: null, version: "", platform: "windows", google: null, update: null, account: null, accounts: null, librus: null, schoolDay: null, view: "today", cal: null, rem: { filter: "all", q: "" }, noteQ: "", playing: null };
 const NAV = [
   ["today", "Dziś", ICON.today],
   ["calendar", "Kalendarz", ICON.calendar],
   ["reminders", "Przypomnienia", ICON.bell],
   ["notes", "Zapiski", ICON.notes],
+  ["school", "Szkoła", ICON.school],
   ["sounds", "Dzwonki", ICON.sound],
   ["settings", "Ustawienia", ICON.settings],
 ];
@@ -87,6 +91,7 @@ function apply(snap) {
   S.db = snap.db;
   S.version = snap.version;
   S.platform = snap.platform || "windows";
+  S.account = snap.account || null;
   document.body.classList.toggle("is-android", S.platform === "android");
   document.body.classList.toggle("calm", !!S.db.settings.reduce_motion);
 }
@@ -109,6 +114,13 @@ function moveNavPill() {
   else { pill.style.width = ""; pill.style.transform = `translateY(${b.offsetTop}px)`; }
 }
 const isMobile = () => window.matchMedia("(max-width: 760px)").matches;
+function updateNavVisibility() {
+  const hasSchool = !!(S.librus && S.librus.connected);
+  const b = $('[data-nav="school"]');
+  if (b) b.style.display = hasSchool ? "" : "none";
+  if (!hasSchool && S.view === "school") go("today");
+  moveNavPill();
+}
 function updateBadges(todayCount) {
   const el = $('[data-badge="today"]');
   if (todayCount > 0) { el.hidden = false; el.textContent = todayCount; } else el.hidden = true;
@@ -172,6 +184,11 @@ VIEWS.today = async () => {
   updateBadges(active.filter((o) => o.time >= nowHM).length);
   const pinned = S.db.notes.filter((n) => n.pinned).sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, 6);
   const upcoming = next.map(([, o]) => o).filter((o) => !(o.date === t));
+  const school = S.db.school || { items: [], lessons: [] };
+  const hasSchool = S.librus && S.librus.connected;
+  const lessonDay = pickLessonDay(school.lessons, nowHM);
+  const dayLessons = school.lessons.filter((l) => l.date === lessonDay);
+  const soon = school.items.filter((x) => x.date >= t && x.date <= iso(addDays(new Date(), 14)));
   const d = new Date();
   return {
     html: `
@@ -196,7 +213,15 @@ VIEWS.today = async () => {
         <h3><span class="dot"></span>Nadchodzące</h3>
         ${upcoming.length ? upcoming.slice(0, 6).map((o) => occRow(o, { showWhen: true })).join("") : `<div class="empty"><b>Nic na horyzoncie</b>Dodaj urodziny, rocznice albo codzienne dzwonki.</div>`}
       </div>
-      <div class="card" style="--i:3">
+      ${hasSchool ? `<div class="card" style="--i:3">
+        <h3><span class="dot"></span>${lessonDay === t ? "Lekcje dziś" : lessonDay ? `Lekcje · ${rel(lessonDay)}` : "Lekcje"}</h3>
+        ${dayLessons.length ? dayLessons.map(lessonRow).join("") : `<div class="empty"><b>Brak lekcji</b>W planie nic nie ma na najbliższe dni.</div>`}
+      </div>
+      <div class="card" style="--i:4">
+        <h3><span class="dot"></span>Szkoła · 2 tygodnie <span class="act"><button class="btn sm" data-go="school">Wszystko</button></span></h3>
+        ${soon.length ? soon.slice(0, 7).map((x) => schoolRow(x, true)).join("") : `<div class="empty"><b>Luz</b>Żadnych sprawdzianów ani zadań w najbliższych dniach.</div>`}
+      </div>` : ""}
+      <div class="card" style="--i:5">
         <h3><span class="dot"></span>Przypięte zapiski <span class="act"><button class="btn sm" data-new-note>${ICON.plus}Zapisek</button></span></h3>
         ${pinned.length ? `<div class="mini-notes">${pinned.map(noteCard).join("")}</div>` : `<div class="empty"><b>Brak przypiętych</b>Przypnij ważny zapisek, a pojawi się tutaj.</div>`}
       </div>
@@ -207,6 +232,91 @@ VIEWS.today = async () => {
     },
   };
 };
+// ───────── szkoła (Librus) ─────────
+function pickLessonDay(lessons, nowHM) {
+  const t = todayIso();
+  const days = [...new Set(lessons.map((l) => l.date))].sort();
+  const today = lessons.filter((l) => l.date === t);
+  if (today.length && today[today.length - 1].to > nowHM) return t;
+  return days.find((d) => d > t) || (today.length ? t : "");
+}
+function lessonRow(l) {
+  const cls = l.cancelled ? "cancelled" : l.substitution ? "subst" : "";
+  return `<div class="lesson ${cls}"><span class="no">${l.no || ""}</span><span class="tm">${esc(l.from)}<small>${esc(l.to)}</small></span>
+    <span class="info"><b>${esc(l.subject)}</b><small>${l.cancelled ? "Odwołana" : l.substitution ? "Zastępstwo · " + esc(l.teacher) : esc(l.teacher)}</small></span></div>`;
+}
+const KIND = { exam: { label: "Sprawdzian", color: "#f59e0b" }, homework: { label: "Zadanie", color: "#38bdf8" } };
+function schoolRow(x, showWhen) {
+  const k = KIND[x.kind] || KIND.exam;
+  const title = x.kind === "exam" ? (x.title || "Sprawdzian") : (x.title || x.text || "Zadanie domowe");
+  return `<div class="occ school-item" style="--c:${k.color}" data-school="${esc(x.id)}">
+    <span class="tag-kind">${x.kind === "exam" ? "SPR" : "ZAD"}</span><span class="bar"></span>
+    <span class="info"><b>${esc(x.subject || title)}</b><small>${esc(x.subject ? title : "")}${x.time ? " · " + esc(x.time) : ""}</small></span>
+    ${showWhen ? `<span class="when">${rel(x.date)}</span>` : ""}
+  </div>`;
+}
+function showSchoolItem(id) {
+  const x = (S.db.school.items || []).find((i) => i.id === id);
+  if (!x) return;
+  const k = KIND[x.kind] || KIND.exam;
+  openModal(`<h2><span class="pill" style="background:${k.color}">${x.kind === "exam" ? esc(x.title || "Sprawdzian") : "Zadanie domowe"}</span></h2>
+    <div class="stack">
+      <div><b style="font:700 20px var(--display)">${esc(x.subject || "Librus")}</b><div style="color:var(--muted)">${cap(DAYS[fromIso(x.date).getDay()])}, ${longDate(fromIso(x.date))}${x.time ? ", " + esc(x.time) : ""} · ${rel(x.date)}</div></div>
+      ${x.kind === "homework" && x.title ? `<div><b>${esc(x.title)}</b></div>` : ""}
+      ${x.text ? `<div style="white-space:pre-wrap;line-height:1.6">${esc(x.text)}</div>` : `<div style="color:var(--faint)">Brak opisu w Librusie.</div>`}
+    </div>
+    <div class="foot"><span class="spacer"></span><button class="btn primary" data-close>OK</button></div>`);
+}
+
+VIEWS.school = async () => {
+  const school = S.db.school || { items: [], lessons: [] };
+  const t = todayIso();
+  const days = [...new Set(school.lessons.map((l) => l.date))].sort();
+  const nowHM = `${pad(new Date().getHours())}:${pad(new Date().getMinutes())}`;
+  if (!S.schoolDay || !days.includes(S.schoolDay)) S.schoolDay = pickLessonDay(school.lessons, nowHM) || days[0] || t;
+  const exams = school.items.filter((x) => x.kind === "exam" && x.date >= t);
+  const hws = school.items.filter((x) => x.kind === "homework" && x.date >= t);
+  const L = S.librus || {};
+  return {
+    html: `
+    <div class="view-head">
+      <div><h1>Szkoła</h1><div class="sub">Z Librusa${L.updated ? ` · aktualne na ${esc(L.updated.slice(11))}` : ""}${L.error ? ` · <span style="color:#ff8fb0">${esc(L.error)}</span>` : ""}</div></div>
+      <div class="spacer"></div>
+      <button class="btn" id="lRefresh">${L.busy ? `<span class="spin"></span>` : ""}Odśwież</button>
+    </div>
+    <div class="school-grid stagger">
+      <div class="card" style="--i:0">
+        <h3><span class="dot"></span>Plan lekcji</h3>
+        <div class="chips" style="margin-bottom:10px">${days.map((d) => `<button class="chip ${d === S.schoolDay ? "on" : ""}" data-sday="${d}">${DOW[(fromIso(d).getDay() + 6) % 7]} ${fromIso(d).getDate()}</button>`).join("")}</div>
+        ${school.lessons.filter((l) => l.date === S.schoolDay).map(lessonRow).join("") || `<div class="empty"><b>Brak lekcji</b>Tego dnia nic nie ma w planie.</div>`}
+      </div>
+      <div class="card" style="--i:1">
+        <h3><span class="dot" style="background:#f59e0b;box-shadow:0 0 10px #f59e0b"></span>Sprawdziany i kartkówki</h3>
+        ${exams.map((x) => schoolRow(x, true)).join("") || `<div class="empty"><b>Nic nie zapowiedziano</b>Gdy nauczyciel wpisze sprawdzian, pojawi się tutaj.</div>`}
+      </div>
+      <div class="card" style="--i:2">
+        <h3><span class="dot" style="background:#38bdf8;box-shadow:0 0 10px #38bdf8"></span>Zadania domowe</h3>
+        ${hws.map((x) => schoolRow(x, true)).join("") || `<div class="empty"><b>Brak zadań</b>Twoja szkoła może nie wpisywać zadań do Librusa.</div>`}
+      </div>
+    </div>`,
+    bind: (el) => {
+      el.addEventListener("click", (e) => {
+        const d = e.target.closest("[data-sday]");
+        if (d) { S.schoolDay = d.dataset.sday; render(); return; }
+        const x = e.target.closest("[data-school]");
+        if (x) showSchoolItem(x.dataset.school);
+      });
+      $("#lRefresh", el).addEventListener("click", librusRefresh);
+    },
+  };
+};
+async function loadLibrus() { try { S.librus = await api("librus_status"); } catch (e) { S.librus = null; } updateNavVisibility(); }
+async function librusRefresh() {
+  toast("Pobieram z Librusa…");
+  try { await api("librus_refresh"); await load(); toast("Librus aktualny ✦"); } catch (e) { toast(String(e)); }
+  await loadLibrus(); render();
+}
+
 function dayOfYear(d) {
   return Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(d.getFullYear(), 0, 1)) / 864e5) + 1;
 }
@@ -228,6 +338,10 @@ function bindDayNote(ta, date, savedEl) {
 
 function bindCommon(el) {
   el.addEventListener("click", (e) => {
+    const sc = e.target.closest("[data-school]");
+    if (sc) { showSchoolItem(sc.dataset.school); return; }
+    const g = e.target.closest("[data-go]");
+    if (g) { go(g.dataset.go); return; }
     const t = e.target.closest("[data-edit-rem],[data-new-rem],[data-new-note],[data-edit-note]");
     if (!t) return;
     if (t.dataset.editRem !== undefined) {
@@ -256,18 +370,25 @@ async function monthView(c) {
   const occ = await api("occurrences", { from: iso(start), to: iso(end) });
   const byDay = {};
   occ.forEach((o) => (byDay[o.date] ||= []).push(o));
+  const schoolBy = {};
+  ((S.db.school && S.db.school.items) || []).forEach((x) => (schoolBy[x.date] ||= []).push(x));
   const t = todayIso();
   let cells = "";
   for (let i = 0; i < 42; i++) {
     const d = addDays(start, i);
     const k = iso(d);
     const list = (byDay[k] || []).filter((o) => o.enabled);
+    const sch = schoolBy[k] || [];
+    const evs = [
+      ...sch.map((x) => ({ title: (x.kind === "exam" ? "📝 " : "📘 ") + (x.subject || x.title), color: KIND[x.kind]?.color, tip: `${KIND[x.kind]?.label}: ${x.subject} ${x.title}` })),
+      ...list.map((o) => ({ title: o.title, color: o.color, tip: `${o.time} · ${o.title}` })),
+    ];
     const cls = ["cell", d.getMonth() !== c.m && "out", k === t && "today", k === c.sel && "sel", (d.getDay() === 0 || d.getDay() === 6) && "weekend"].filter(Boolean).join(" ");
     cells += `<div class="${cls}" data-day="${k}">
       <span class="n">${d.getDate()}</span>
       ${S.db.days[k] ? `<span class="note-mark" title="Notatka"></span>` : ""}
-      ${list.slice(0, 2).map((o) => `<span class="ev" title="${esc(o.time)} · ${esc(o.title)}" style="${o.color ? `--c:${o.color}` : ""}">${esc(o.title)}</span>`).join("")}
-      ${list.length > 2 ? `<span class="more">+${list.length - 2} więcej</span>` : ""}
+      ${evs.slice(0, 2).map((o) => `<span class="ev" title="${esc(o.tip)}" style="${o.color ? `--c:${o.color}` : ""}">${esc(o.title)}</span>`).join("")}
+      ${evs.length > 2 ? `<span class="more">+${evs.length - 2} więcej</span>` : ""}
     </div>`;
   }
   const panel = c.sel ? await dayPanel(c.sel, byDay[c.sel] || []) : "";
@@ -330,6 +451,8 @@ async function dayPanel(k, list) {
     </div>
     <h3><span class="dot"></span>Notatka dnia <span class="act saved" id="panelSaved"></span></h3>
     <textarea class="input textarea" id="panelNote" placeholder="Zapisz coś na ten dzień…">${esc(S.db.days[k] || "")}</textarea>
+    ${((S.db.school && S.db.school.items) || []).filter((x) => x.date === k).length ? `<h3 style="margin-top:18px"><span class="dot"></span>Szkoła</h3>${S.db.school.items.filter((x) => x.date === k).map((x) => schoolRow(x, false)).join("")}` : ""}
+    ${((S.db.school && S.db.school.lessons) || []).some((l) => l.date === k) ? `<h3 style="margin-top:18px"><span class="dot"></span>Lekcje</h3>${S.db.school.lessons.filter((l) => l.date === k).map(lessonRow).join("")}` : ""}
     <h3 style="margin-top:18px"><span class="dot"></span>Przypomnienia</h3>
     ${list.length ? list.map((o) => occRow(o)).join("") : `<div class="empty" style="padding:12px">Brak przypomnień tego dnia.</div>`}
     <button class="btn primary" style="width:100%;margin-top:12px" data-new-rem="${k}">${ICON.plus}Dodaj przypomnienie</button>
@@ -427,12 +550,12 @@ VIEWS.reminders = async () => {
   const chips = [["all", "Wszystkie"], ["none", "Jednorazowe"], ["daily", "Codzienne"], ["weekly", "Co tydzień"], ["monthly", "Co miesiąc"], ["yearly", "Co rok"]];
   const row = (r, i) => {
     const n = nextBy[r.id];
-    const snd = S.db.sounds.find((s) => s.id === (r.sound || S.db.settings.default_sound));
+    const snd = r.ring ? S.db.sounds.find((s) => s.id === (r.sound || S.db.settings.default_sound)) : null;
     return `<div class="card rem ${r.enabled ? "" : "off"}" style="--i:${Math.min(i, 12)};${r.color ? `--c:${r.color}` : ""}">
       <span class="cbar"></span>
       <div class="body" data-edit-rem="${r.id}">
         <b>${esc(r.title)}</b>
-        <div class="meta"><span>${describe(r)} · ${esc(r.time)}</span>${snd ? `<span class="tag">♪ ${esc(snd.name)}</span>` : ""}${r.note ? `<span>${esc(r.note.slice(0, 60))}</span>` : ""}</div>
+        <div class="meta"><span>${describe(r)} · ${esc(r.time)}</span>${snd ? `<span class="tag">♪ ${esc(snd.name)}</span>` : r.ring ? "" : `<span class="tag">🔕 ciche</span>`}${r.note ? `<span>${esc(r.note.slice(0, 60))}</span>` : ""}</div>
       </div>
       <div class="next">${n ? `<b>${rel(n.date)}</b>${n.time}` : r.enabled ? "zakończone" : "wyłączone"}</div>
       <div class="acts">
@@ -488,7 +611,7 @@ function editReminder(r, date) {
   const isNew = !r;
   const now = new Date();
   const nextHour = `${pad((now.getHours() + 1) % 24)}:00`;
-  const m = r ? { ...r } : { id: "", title: "", note: "", date: date || todayIso(), time: nextHour, repeat: "none", sound: "", enabled: true, color: COLORS[0] };
+  const m = r ? { ...r } : { id: "", title: "", note: "", date: date || todayIso(), time: nextHour, repeat: "none", sound: "", enabled: true, ring: false, color: COLORS[0] };
   const sounds = S.db.sounds;
   openModal(`
     <h2>${isNew ? "Nowe przypomnienie" : "Edytuj przypomnienie"}</h2>
@@ -499,7 +622,9 @@ function editReminder(r, date) {
         <div class="field"><label>Godzina</label><input class="input" type="time" id="rTime" value="${m.time}"></div>
       </div>
       <div class="field"><label>Powtarzanie</label>${segHtml("repeat", [["none", "Raz"], ["daily", "Codziennie"], ["weekly", "Co tydzień"], ["monthly", "Co miesiąc"], ["yearly", "Co rok"]], m.repeat)}</div>
-      <div class="field"><label>Dzwonek</label>
+      <div class="row" style="padding:4px 0;border:0"><div class="lbl"><b>Dzwonek</b><small id="rRingSub">${m.ring ? "Zadzwoni i będzie dzwonić, dopóki nie wyłączysz" : "Tylko ciche powiadomienie"}</small></div>
+        <label class="switch"><input type="checkbox" id="rRing" ${m.ring ? "checked" : ""}><span></span></label></div>
+      <div class="field" id="rSoundField" style="${m.ring ? "" : "display:none"}"><label>Melodia</label>
         <div style="display:flex;gap:8px">
           <select class="input" id="rSound"><option value="">Domyślny (${esc(sounds.find((s) => s.id === S.db.settings.default_sound)?.name || "—")})</option>${sounds.map((s) => `<option value="${s.id}" ${s.id === m.sound ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
           <button class="btn icon-btn" id="rPrev" title="Odsłuchaj" style="--h:42px;width:42px">${ICON.play}</button>
@@ -521,6 +646,11 @@ function editReminder(r, date) {
         m.color = s.dataset.c; $$(".sw", dlg).forEach((x) => x.classList.toggle("on", x === s));
       });
       $("#rPrev", dlg).addEventListener("click", () => api("preview_sound", { id: $("#rSound", dlg).value }));
+      $("#rRing", dlg).addEventListener("change", (e) => {
+        m.ring = e.target.checked;
+        $("#rSoundField", dlg).style.display = m.ring ? "" : "none";
+        $("#rRingSub", dlg).textContent = m.ring ? "Zadzwoni i będzie dzwonić, dopóki nie wyłączysz" : "Tylko ciche powiadomienie";
+      });
       $("#rDel", dlg)?.addEventListener("click", async () => {
         if (await confirmBox(`Usunąć „${m.title}”?`, "Tej operacji nie można cofnąć.")) {
           apply(await api("delete_reminder", { id: m.id })); closeModal(); toast("Usunięto przypomnienie"); render(); refreshSide();
@@ -661,6 +791,7 @@ VIEWS.settings = async () => {
   const s = S.db.settings;
   const android = S.platform === "android";
   await loadGoogle();
+  await loadLibrus();
   const sw = (k, label, sub) => `<div class="row"><div class="lbl"><b>${label}</b><small>${sub}</small></div><label class="switch"><input type="checkbox" data-set="${k}" ${s[k] ? "checked" : ""}><span></span></label></div>`;
   const rg = (k, label, sub, min, max, step, fmt) => `<div class="row"><div class="lbl"><b>${label}</b><small>${sub}</small></div><input class="range" type="range" min="${min}" max="${max}" step="${step}" data-range="${k}" value="${s[k]}"><span class="val" data-val="${k}">${fmt(s[k])}</span></div>`;
   const FMT = { volume: (v) => `${Math.round(v * 100)}%`, ring_seconds: (v) => `${v} s`, snooze_minutes: (v) => `${v} min` };
@@ -669,6 +800,7 @@ VIEWS.settings = async () => {
     <div class="view-head"><div><h1>Ustawienia</h1><div class="sub">Ferrnote działa w tle i pilnuje Twoich dzwonków.</div></div></div>
     <div class="settings stagger">
       <div class="card google-card" style="--i:0;grid-column:1/-1" id="googleCard">${googleCardHtml()}</div>
+      <div class="card" style="--i:0;grid-column:1/-1" id="librusCard">${librusCardHtml()}</div>
       <div class="card" style="--i:1"><h3><span class="dot"></span>${android ? "Aplikacja" : "System"}</h3>
         ${android ? "" : sw("autostart", "Uruchamiaj z Windowsem", "Startuje po cichu w zasobniku po włączeniu komputera")}
         ${android ? "" : sw("close_to_tray", "Zamykaj do zasobnika", "Krzyżyk chowa okno, dzwonki dalej działają")}
@@ -677,6 +809,7 @@ VIEWS.settings = async () => {
         ${android ? `<div class="row"><div class="lbl"><b>Uprawnienia</b><small>Powiadomienia i dokładne budziki</small></div><button class="btn sm" id="perm">Sprawdź</button></div>` : ""}
       </div>
       <div class="card" style="--i:2"><h3><span class="dot"></span>Dzwonek</h3>
+        ${android ? `<div class="row"><div class="lbl"><b>Melodie</b><small>Odsłuchaj i wybierz domyślną</small></div><button class="btn sm" id="toSounds">${ICON.sound}Dzwonki</button></div>` : ""}
         ${android ? "" : rg("volume", "Głośność", "Dla wszystkich dzwonków", 0, 1, 0.05, FMT.volume)}
         ${android ? "" : rg("ring_seconds", "Czas dzwonienia", "Jak długo grać, zanim ucichnie", 5, 180, 5, FMT.ring_seconds)}
         ${rg("snooze_minutes", "Drzemka", "Przycisk „Odłóż” w oknie dzwonka", 1, 60, 1, FMT.snooze_minutes)}
@@ -704,6 +837,8 @@ VIEWS.settings = async () => {
       $("#quit", el)?.addEventListener("click", () => api("quit_app"));
       $("#perm", el)?.addEventListener("click", () => api("android_setup", { force: true }));
       bindGoogle(el);
+      bindLibrus(el);
+      $("#toSounds", el)?.addEventListener("click", () => go("sounds"));
     },
   };
 };
@@ -711,17 +846,46 @@ VIEWS.settings = async () => {
 // ───────── konto Google ─────────
 const GOOGLE_G = `<svg viewBox="0 0 48 48" width="18" height="18"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>`;
 let googleBusy = false;
-async function loadGoogle() { try { S.google = await api("google_status"); } catch (e) { S.google = null; } }
+async function loadGoogle() {
+  try { S.google = await api("google_status"); } catch (e) { S.google = null; }
+  try { S.accounts = await api("accounts"); } catch (e) { S.accounts = null; }
+}
+async function afterAccountChange(msg) {
+  await load(); await loadGoogle(); await loadLibrus();
+  paintGoogle(); paintAccountChip(); refreshSide();
+  if (msg) toast(msg);
+  render({ anim: true });
+}
+function paintAccountChip() {
+  const el = $("#accChip");
+  if (!el) return;
+  el.innerHTML = S.account ? `<span class="avatar xs">${esc(S.account.email[0].toUpperCase())}</span><span>${esc(S.account.email)}</span>` : `<span class="avatar xs">${ICON.user}</span><span>Bez konta · zaloguj się</span>`;
+}
 function googleCardHtml() {
-  const g = S.google;
+  const g = S.google, accs = S.accounts;
   if (!g) return "";
-  const head = `<h3><span class="dot"></span>Konto Google i synchronizacja</h3>`;
-  if (!g.configured) return `${head}<div class="row"><div class="lbl"><b>Synchronizacja niedostępna</b><small>Ta wersja nie ma klucza Google. Wersja z GitHuba będzie go mieć.</small></div></div>`;
-  if (!g.logged_in) return `${head}<div class="row"><div class="lbl"><b>Zaloguj się, żeby mieć notatki wszędzie</b><small>Komputer i telefon zsynchronizują się przez ukryty folder na Twoim Google Drive.</small></div>
-    <button class="btn gbtn" id="gLogin">${GOOGLE_G}<span>${googleBusy ? "Czekam na przeglądarkę…" : "Zaloguj przez Google"}</span></button></div>`;
+  const head = `<h3><span class="dot"></span>Konto i synchronizacja</h3>`;
+  const others = ((accs && accs.known) || []).filter((k) => !S.account || k.id !== S.account.id);
+  const othersHtml = others.length || S.account ? `<div class="acc-list">
+      ${S.account ? `<div class="acc"><span class="avatar sm">?</span><div class="lbl"><b>Bez konta</b><small>Notatki tylko na tym urządzeniu</small></div><button class="btn sm" data-acc-switch="">Przełącz</button></div>` : ""}
+      ${others.map((k) => `<div class="acc"><span class="avatar sm">${esc((k.email || "?")[0].toUpperCase())}</span><div class="lbl"><b>${esc(k.email)}</b><small>${k.provider === "google" ? "Google" : "E-mail"}${k.logged_in ? "" : " · wylogowane"}</small></div>
+        ${k.logged_in ? `<button class="btn sm" data-acc-switch="${esc(k.id)}">Przełącz</button>` : ""}<button class="btn sm ghost danger" data-acc-forget="${esc(k.id)}" title="Usuń z tego urządzenia">${ICON.trash}</button></div>`).join("")}
+    </div>` : "";
+  if (!g.logged_in) {
+    const emailForm = g.email_configured ? `<div class="login-form">
+        <input class="input" type="email" id="aEmail" placeholder="E-mail" autocomplete="username">
+        <input class="input" type="password" id="aPass" placeholder="Hasło (min. 6 znaków)" autocomplete="current-password">
+        <div class="login-btns"><button class="btn primary" id="aLogin">${googleBusy ? "Loguję…" : "Zaloguj"}</button><button class="btn" id="aRegister">Załóż konto</button><button class="btn ghost sm" id="aReset">Nie pamiętam hasła</button></div>
+      </div>` : "";
+    const gBtn = g.configured ? `<button class="btn gbtn" id="gLogin">${GOOGLE_G}<span>${googleBusy ? "Czekam na przeglądarkę…" : "Zaloguj przez Google"}</span></button>` : "";
+    const none = !g.configured && !g.email_configured ? `<div class="row"><div class="lbl"><b>Logowanie niedostępne</b><small>Ta wersja nie ma jeszcze skonfigurowanych kont.</small></div></div>` : "";
+    return `${head}<div class="sub" style="color:var(--muted);margin:-4px 0 12px">Każde konto ma własne notatki, przypomnienia i Librusa. Po zalogowaniu wszystko synchronizuje się między urządzeniami.</div>
+      ${emailForm}${g.configured && g.email_configured ? `<div class="or"><span>albo</span></div>` : ""}${gBtn}${none}${othersHtml}`;
+  }
   const state = g.syncing ? "Synchronizuję…" : g.error ? esc(g.error) : g.last_sync ? `Zsynchronizowano o ${esc(g.last_sync)}` : "Gotowe do synchronizacji";
-  return `${head}<div class="row"><div class="avatar">${esc((g.email || "?")[0].toUpperCase())}</div><div class="lbl"><b>${esc(g.email || "Zalogowano")}</b><small class="${g.error ? "err" : ""}">${g.syncing ? `<span class="spin"></span>` : ""}${state}</small></div>
-    <button class="btn sm" id="gSync">Synchronizuj</button><button class="btn sm ghost danger" id="gOut">Wyloguj</button></div>`;
+  return `${head}<div class="row"><div class="avatar">${esc((g.email || "?")[0].toUpperCase())}</div><div class="lbl"><b>${esc(g.email || "Zalogowano")}</b><small class="${g.error ? "err" : ""}">${g.syncing ? `<span class="spin"></span>` : ""}${g.provider === "google" ? "Google · " : "E-mail · "}${state}</small></div>
+    <button class="btn sm" id="gSync">Synchronizuj</button><button class="btn sm ghost danger" id="gOut">Wyloguj</button></div>
+    <div class="row" style="border:0"><div class="lbl"><small>Ktoś inny na tym urządzeniu? Wyloguj się – jego konto będzie miało osobne notatki.</small></div></div>${othersHtml}`;
 }
 function paintGoogle() {
   const c = $("#googleCard");
@@ -740,18 +904,80 @@ function bindGoogle(root) {
   $("#gLogin", root)?.addEventListener("click", async () => {
     if (googleBusy) return;
     googleBusy = true; paintGoogle();
-    try { const email = await api("google_login"); toast(`Zalogowano: ${email}`); await load(); render(); }
+    try { const email = await api("google_login"); googleBusy = false; await afterAccountChange(`Zalogowano: ${email}`); return; }
     catch (e) { toast(String(e)); }
     googleBusy = false; await loadGoogle(); paintGoogle();
   });
+  const emailAuth = async (register) => {
+    const email = $("#aEmail", root).value.trim(), password = $("#aPass", root).value;
+    if (!email) { shake($("#aEmail", root)); return; }
+    if (password.length < 6) { shake($("#aPass", root)); toast("Hasło musi mieć co najmniej 6 znaków"); return; }
+    googleBusy = true; $("#aLogin", root).textContent = register ? "Zakładam…" : "Loguję…";
+    try {
+      const r = await api("email_login", { email, password, register });
+      googleBusy = false;
+      if (r === "confirm") { toast("Sprawdź skrzynkę i kliknij link potwierdzający, potem zaloguj się"); paintGoogle(); return; }
+      await afterAccountChange(register ? `Konto założone: ${r} ✦` : `Zalogowano: ${r}`);
+    } catch (e) { googleBusy = false; toast(String(e)); paintGoogle(); }
+  };
+  $("#aLogin", root)?.addEventListener("click", () => emailAuth(false));
+  $("#aRegister", root)?.addEventListener("click", () => emailAuth(true));
+  $("#aPass", root)?.addEventListener("keydown", (e) => { if (e.key === "Enter") emailAuth(false); });
+  $("#aReset", root)?.addEventListener("click", async () => {
+    const email = $("#aEmail", root).value.trim();
+    if (!email) { shake($("#aEmail", root)); toast("Wpisz e-mail, a wyślę link do zmiany hasła"); return; }
+    try { await api("password_reset", { email }); toast("Wysłano link do zmiany hasła"); } catch (e) { toast(String(e)); }
+  });
+  $$("[data-acc-switch]", root).forEach((b) => b.addEventListener("click", async () => {
+    try { await api("account_switch", { id: b.dataset.accSwitch }); await afterAccountChange(b.dataset.accSwitch ? "Przełączono konto" : "Bez konta"); } catch (e) { toast(String(e)); }
+  }));
+  $$("[data-acc-forget]", root).forEach((b) => b.addEventListener("click", async () => {
+    if (!(await confirmBox("Usunąć konto z tego urządzenia?", "Notatki tego konta znikną z urządzenia, ale zostaną w chmurze.", "Usuń"))) return;
+    try { await api("account_forget", { id: b.dataset.accForget }); await loadGoogle(); paintGoogle(); } catch (e) { toast(String(e)); }
+  }));
   $("#gSync", root)?.addEventListener("click", async () => {
     try { const changed = await api("sync_now"); toast(changed ? "Pobrano zmiany z innego urządzenia ✦" : "Wszystko aktualne"); } catch (e) { toast(String(e)); }
     await loadGoogle(); paintGoogle();
   });
   $("#gOut", root)?.addEventListener("click", async () => {
-    if (await confirmBox("Wylogować z Google?", "Dane zostaną na tym urządzeniu, ale przestaną się synchronizować.", "Wyloguj")) {
-      await api("google_logout"); await loadGoogle(); paintGoogle(); toast("Wylogowano");
+    if (await confirmBox("Wylogować się?", "Notatki tego konta zostaną w chmurze. Na urządzeniu wrócisz do danych bez konta.", "Wyloguj")) {
+      try { await api("account_logout"); await afterAccountChange("Wylogowano"); } catch (e) { toast(String(e)); }
     }
+  });
+}
+
+// ───────── Librus (ustawienia) ─────────
+function librusCardHtml() {
+  const L = S.librus;
+  if (!L) return "";
+  const head = `<h3><span class="dot" style="background:#f59e0b;box-shadow:0 0 10px #f59e0b"></span>Librus</h3>`;
+  if (!L.connected) return `${head}<div class="sub" style="color:var(--muted);margin:-4px 0 12px">Sprawdziany, zadania domowe i plan lekcji pojawią się w kalendarzu i na ekranie Dziś. Login i hasło do Librusa Synergia zostają tylko na tym urządzeniu.</div>
+    <div class="login-form"><input class="input" id="lLogin" placeholder="Login Librusa (np. 1234567u)" autocomplete="off">
+    <input class="input" type="password" id="lPass" placeholder="Hasło do Librusa" autocomplete="off">
+    <div class="login-btns"><button class="btn primary" id="lConnect">Połącz z Librusem</button></div></div>`;
+  const s = S.db.settings;
+  return `${head}<div class="row"><div class="avatar" style="background:linear-gradient(120deg,#f59e0b,#e11d48)">${ICON.school}</div><div class="lbl"><b>${esc(L.login)}</b><small class="${L.error ? "err" : ""}">${L.busy ? `<span class="spin"></span>Pobieram…` : L.error ? esc(L.error) : L.updated ? `Aktualne na ${esc(L.updated)}` : "Połączono"}</small></div>
+    <button class="btn sm" id="lRefresh2">Odśwież</button><button class="btn sm ghost danger" id="lOut">Rozłącz</button></div>
+    <div class="row"><div class="lbl"><b>Przypominaj dzień wcześniej</b><small>O sprawdzianach i zadaniach na jutro</small></div><input class="input" type="time" id="lTime" value="${esc(s.school_remind_time)}" style="width:120px"><label class="switch"><input type="checkbox" data-set="school_remind" ${s.school_remind ? "checked" : ""}><span></span></label></div>
+    <div class="row"><div class="lbl"><b>Z dzwonkiem</b><small>Wyłączone = ciche powiadomienie</small></div><label class="switch"><input type="checkbox" data-set="school_ring" ${s.school_ring ? "checked" : ""}><span></span></label></div>`;
+}
+function bindLibrus(root) {
+  $("#lConnect", root)?.addEventListener("click", async () => {
+    const login = $("#lLogin", root).value.trim(), password = $("#lPass", root).value;
+    if (!login) { shake($("#lLogin", root)); return; }
+    if (!password) { shake($("#lPass", root)); return; }
+    const b = $("#lConnect", root); b.disabled = true; b.innerHTML = `<span class="spin"></span>Łączę z Librusem…`;
+    try { await api("librus_connect", { login, password }); await load(); await loadLibrus(); toast("Połączono z Librusem ✦"); render(); }
+    catch (e) { toast(String(e)); b.disabled = false; b.textContent = "Połącz z Librusem"; }
+  });
+  $("#lRefresh2", root)?.addEventListener("click", librusRefresh);
+  $("#lOut", root)?.addEventListener("click", async () => {
+    if (!(await confirmBox("Rozłączyć Librusa?", "Plan lekcji, sprawdziany i zadania znikną z Ferrnote.", "Rozłącz"))) return;
+    await api("librus_disconnect"); await load(); await loadLibrus(); toast("Rozłączono Librusa"); render();
+  });
+  $("#lTime", root)?.addEventListener("change", async (e) => {
+    S.db.settings.school_remind_time = e.target.value || "18:00";
+    apply(await api("save_settings", { settings: S.db.settings })); toast("Zapisano");
   });
 }
 
@@ -857,7 +1083,10 @@ $(".winbtns").addEventListener("click", (e) => {
   T.event.listen("db-changed", refresh);
   T.event.listen("sync-status", async () => { await loadGoogle(); paintGoogle(); });
   T.event.listen("update-progress", (e) => { const p = $("#ubProg"); if (p) p.style.width = `${Math.round(e.payload * 100)}%`; });
-  await loadGoogle(); paintSyncChip();
+  await loadGoogle(); paintSyncChip(); paintAccountChip();
+  await loadLibrus();
+  T.event.listen("librus-status", async () => { await loadLibrus(); const c = $("#librusCard"); if (c) { c.innerHTML = librusCardHtml(); bindLibrus(c); } });
+  $("#accChip").addEventListener("click", () => go("settings"));
   if (S.platform === "android") {
     api("android_setup");
     checkUpdate();

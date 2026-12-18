@@ -1,5 +1,8 @@
-//! Logowanie przez Google (OAuth 2.0 + PKCE, przekierowanie na 127.0.0.1)
-//! i synchronizacja danych w ukrytym folderze aplikacji na Google Drive (zakres drive.appdata).
+//! Konta i synchronizacja:
+//! - Google: OAuth 2.0 + PKCE (przekierowanie na 127.0.0.1), dane w ukrytym folderze aplikacji
+//!   na Google Drive (zakres drive.appdata),
+//! - e-mail + hasło: Supabase (Auth + tabela ferrnote_docs chroniona RLS).
+//! Każde konto ma na urządzeniu własny folder z danymi (patrz lib.rs: profile).
 
 use std::fs;
 use std::io::{Read, Write};
@@ -22,14 +25,29 @@ const SYNC_FILE: &str = "ferrnote-sync.json";
 const SCOPES: &str = "openid email https://www.googleapis.com/auth/drive.appdata";
 
 #[derive(Serialize, Deserialize, Clone, Default)]
-struct Auth {
+pub struct Auth {
+    /// "google" albo "email"
+    #[serde(default = "google")]
+    pub provider: String,
+    #[serde(default)]
+    pub user_id: String,
     refresh_token: String,
     #[serde(default)]
     access_token: String,
     #[serde(default)]
     expires_at: i64,
     #[serde(default)]
-    email: String,
+    pub email: String,
+}
+
+fn google() -> String {
+    "google".into()
+}
+
+#[derive(Deserialize, Clone, Default)]
+struct SupaCfg {
+    url: String,
+    anon_key: String,
 }
 
 #[derive(Deserialize, Clone, Default)]
@@ -42,6 +60,8 @@ struct ClientCfg {
 #[derive(Serialize, Clone, Default)]
 pub struct SyncStatus {
     pub configured: bool,
+    pub email_configured: bool,
+    pub provider: String,
     pub logged_in: bool,
     pub email: String,
     pub last_sync: String,
@@ -50,7 +70,8 @@ pub struct SyncStatus {
 }
 
 pub struct Sync {
-    dir: PathBuf,
+    root: PathBuf,
+    dir: Mutex<PathBuf>,
     auth: Mutex<Option<Auth>>,
     status: Mutex<SyncStatus>,
     running: Mutex<()>,
@@ -121,11 +142,11 @@ fn random_token(n: usize) -> String {
 }
 
 impl Sync {
-    pub fn new(dir: PathBuf) -> Self {
-        let auth: Option<Auth> = fs::read_to_string(dir.join("google.json")).ok().and_then(|s| serde_json::from_str(&s).ok());
+    pub fn new(root: PathBuf, dir: PathBuf) -> Self {
         let s = Self {
-            dir,
-            auth: Mutex::new(auth),
+            root,
+            dir: Mutex::new(dir.clone()),
+            auth: Mutex::new(read_auth(&dir)),
             status: Mutex::new(SyncStatus::default()),
             running: Mutex::new(()),
             due_at: AtomicI64::new(0),
@@ -136,9 +157,38 @@ impl Sync {
         s
     }
 
+    /// Przełączenie na folder innego konta.
+    pub fn set_dir(&self, dir: PathBuf) {
+        let _guard = self.running.lock().unwrap();
+        *self.auth.lock().unwrap() = read_auth(&dir);
+        *self.dir.lock().unwrap() = dir;
+        self.last_ok.store(0, Ordering::Relaxed);
+        self.due_at.store(now_s() + 1, Ordering::Relaxed);
+        let mut st = self.status.lock().unwrap();
+        st.last_sync.clear();
+        st.error.clear();
+    }
+
+    /// Supabase: wbudowany przy kompilacji albo z pliku supabase.json w folderze danych.
+    fn supa(&self) -> Option<SupaCfg> {
+        if let Ok(s) = fs::read_to_string(self.root.join("supabase.json")) {
+            if let Ok(c) = serde_json::from_str::<SupaCfg>(&s) {
+                if !c.url.is_empty() && !c.anon_key.is_empty() {
+                    return Some(SupaCfg { url: c.url.trim_end_matches('/').to_string(), anon_key: c.anon_key });
+                }
+            }
+        }
+        let url = option_env!("FERRNOTE_SUPABASE_URL").unwrap_or("");
+        let key = option_env!("FERRNOTE_SUPABASE_ANON_KEY").unwrap_or("");
+        if url.is_empty() || key.is_empty() {
+            return None;
+        }
+        Some(SupaCfg { url: url.trim_end_matches('/').to_string(), anon_key: key.into() })
+    }
+
     /// Klucz klienta OAuth: wbudowany przy kompilacji (GitHub Actions) albo z pliku google_client.json w folderze danych.
     fn client(&self) -> Option<ClientCfg> {
-        if let Ok(s) = fs::read_to_string(self.dir.join("google_client.json")) {
+        if let Ok(s) = fs::read_to_string(self.root.join("google_client.json")) {
             if let Ok(c) = serde_json::from_str::<ClientCfg>(&s) {
                 if !c.client_id.is_empty() {
                     return Some(c);
@@ -156,7 +206,9 @@ impl Sync {
         let auth = self.auth.lock().unwrap();
         let mut st = self.status.lock().unwrap();
         st.configured = self.client().is_some();
+        st.email_configured = self.supa().is_some();
         st.logged_in = auth.is_some();
+        st.provider = auth.as_ref().map(|a| a.provider.clone()).unwrap_or_default();
         st.email = auth.as_ref().map(|a| a.email.clone()).unwrap_or_default();
         st.syncing = self.busy.load(Ordering::Relaxed);
     }
@@ -166,16 +218,27 @@ impl Sync {
         self.status.lock().unwrap().clone()
     }
 
-    fn save_auth(&self, a: &Auth) {
-        let _ = fs::write(self.dir.join("google.json"), serde_json::to_string_pretty(a).unwrap_or_default());
+    /// Zapisz sesję w folderze bieżącego konta.
+    pub fn save_auth(&self, a: &Auth) {
+        let dir = self.dir.lock().unwrap().clone();
+        let _ = fs::write(dir.join("auth.json"), serde_json::to_string_pretty(a).unwrap_or_default());
         *self.auth.lock().unwrap() = Some(a.clone());
     }
 
     pub fn logout(&self) {
         if let Some(a) = self.auth.lock().unwrap().take() {
-            let _ = agent().post("https://oauth2.googleapis.com/revoke").send_form(&[("token", a.refresh_token.as_str())]);
+            if a.provider == "google" {
+                let _ = agent().post("https://oauth2.googleapis.com/revoke").send_form(&[("token", a.refresh_token.as_str())]);
+            } else if let Some(c) = self.supa() {
+                let _ = agent()
+                    .post(&format!("{}/auth/v1/logout", c.url))
+                    .set("apikey", &c.anon_key)
+                    .set("Authorization", &format!("Bearer {}", a.access_token))
+                    .call();
+            }
         }
-        let _ = fs::remove_file(self.dir.join("google.json"));
+        let dir = self.dir.lock().unwrap().clone();
+        let _ = fs::remove_file(dir.join("auth.json"));
         let mut st = self.status.lock().unwrap();
         st.last_sync.clear();
         st.error.clear();
@@ -186,8 +249,9 @@ impl Sync {
         self.due_at.store(now_s() + 4, Ordering::Relaxed);
     }
 
-    /// Pełne logowanie: otwiera przeglądarkę i czeka na powrót z Google.
-    pub fn login(&self, open: impl FnOnce(&str) -> Result<(), String>) -> Result<String, String> {
+    /// Logowanie Google: otwiera przeglądarkę i czeka na powrót. Zwraca sesję – zapisuje ją wywołujący,
+    /// po przełączeniu na folder tego konta.
+    pub fn login_google(&self, open: impl FnOnce(&str) -> Result<(), String>) -> Result<Auth, String> {
         let c = self.client().ok_or("Ta wersja nie ma skonfigurowanego klucza Google")?;
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -272,15 +336,67 @@ impl Sync {
             .map_err(|e| e.to_string())?;
         let refresh = v["refresh_token"].as_str().ok_or("Google nie zwrócił tokenu odświeżania")?.to_string();
         let email = v["id_token"].as_str().and_then(email_from_id_token).unwrap_or_default();
-        let a = Auth {
+        if email.is_empty() {
+            return Err("Google nie podał adresu e-mail".into());
+        }
+        Ok(Auth {
+            provider: "google".into(),
+            user_id: email.clone(),
             refresh_token: refresh,
             access_token: v["access_token"].as_str().unwrap_or("").into(),
             expires_at: now_s() + v["expires_in"].as_i64().unwrap_or(3600) - 60,
-            email: email.clone(),
+            email,
+        })
+    }
+
+    /// Logowanie / rejestracja e-mailem (Supabase). Ok(None) = konto utworzone, trzeba potwierdzić e-mail.
+    pub fn login_email(&self, email: &str, password: &str, register: bool) -> Result<Option<Auth>, String> {
+        let c = self.supa().ok_or("Ta wersja nie ma skonfigurowanego serwera kont")?;
+        let email = email.trim().to_lowercase();
+        if !email.contains('@') {
+            return Err("Podaj poprawny adres e-mail".into());
+        }
+        if password.chars().count() < 6 {
+            return Err("Hasło musi mieć co najmniej 6 znaków".into());
+        }
+        let body = serde_json::json!({ "email": email, "password": password });
+        let url = if register { format!("{}/auth/v1/signup", c.url) } else { format!("{}/auth/v1/token?grant_type=password", c.url) };
+        let v: serde_json::Value = agent()
+            .post(&url)
+            .set("apikey", &c.anon_key)
+            .set("Content-Type", "application/json")
+            .send_json(body)
+            .map_err(supa_err)?
+            .into_json()
+            .map_err(|e| e.to_string())?;
+        // signup z włączonym potwierdzaniem e-maila nie zwraca sesji
+        let Some(at) = v["access_token"].as_str() else {
+            if register {
+                return Ok(None);
+            }
+            return Err("Nie udało się zalogować".into());
         };
-        self.save_auth(&a);
-        self.status.lock().unwrap().error.clear();
-        Ok(email)
+        let user = if v["user"].is_object() { &v["user"] } else { &v };
+        Ok(Some(Auth {
+            provider: "email".into(),
+            user_id: user["id"].as_str().unwrap_or("").into(),
+            refresh_token: v["refresh_token"].as_str().unwrap_or("").into(),
+            access_token: at.into(),
+            expires_at: now_s() + v["expires_in"].as_i64().unwrap_or(3600) - 60,
+            email: user["email"].as_str().unwrap_or(&email).into(),
+        }))
+    }
+
+    /// Wyślij link do zmiany hasła.
+    pub fn reset_password(&self, email: &str) -> Result<(), String> {
+        let c = self.supa().ok_or("Brak serwera kont")?;
+        agent()
+            .post(&format!("{}/auth/v1/recover", c.url))
+            .set("apikey", &c.anon_key)
+            .set("Content-Type", "application/json")
+            .send_json(serde_json::json!({ "email": email.trim() }))
+            .map_err(supa_err)?;
+        Ok(())
     }
 
     fn token(&self) -> Result<String, String> {
@@ -288,25 +404,68 @@ impl Sync {
         if !a.access_token.is_empty() && a.expires_at > now_s() {
             return Ok(a.access_token);
         }
-        let c = self.client().ok_or("Brak klucza Google")?;
-        let mut form = vec![("refresh_token", a.refresh_token.as_str()), ("client_id", c.client_id.as_str()), ("grant_type", "refresh_token")];
-        if !c.client_secret.is_empty() {
-            form.push(("client_secret", c.client_secret.as_str()));
-        }
-        let res = agent().post("https://oauth2.googleapis.com/token").send_form(&form);
+        let res = if a.provider == "email" {
+            let c = self.supa().ok_or("Brak serwera kont")?;
+            agent()
+                .post(&format!("{}/auth/v1/token?grant_type=refresh_token", c.url))
+                .set("apikey", &c.anon_key)
+                .set("Content-Type", "application/json")
+                .send_json(serde_json::json!({ "refresh_token": a.refresh_token }))
+        } else {
+            let c = self.client().ok_or("Brak klucza Google")?;
+            let mut form = vec![("refresh_token", a.refresh_token.as_str()), ("client_id", c.client_id.as_str()), ("grant_type", "refresh_token")];
+            if !c.client_secret.is_empty() {
+                form.push(("client_secret", c.client_secret.as_str()));
+            }
+            agent().post("https://oauth2.googleapis.com/token").send_form(&form)
+        };
         let v: serde_json::Value = match res {
             Ok(r) => r.into_json().map_err(|e| e.to_string())?,
             Err(ureq::Error::Status(400 | 401, _)) => {
-                // token cofnięty – trzeba zalogować się ponownie
-                self.logout();
-                return Err("Sesja Google wygasła – zaloguj się ponownie".into());
+                // sesja cofnięta – trzeba zalogować się ponownie
+                *self.auth.lock().unwrap() = None;
+                let dir = self.dir.lock().unwrap().clone();
+                let _ = fs::remove_file(dir.join("auth.json"));
+                return Err("Sesja wygasła – zaloguj się ponownie".into());
             }
             Err(e) => return Err(err_text(e)),
         };
         a.access_token = v["access_token"].as_str().unwrap_or("").into();
+        if let Some(r) = v["refresh_token"].as_str() {
+            a.refresh_token = r.into();
+        }
         a.expires_at = now_s() + v["expires_in"].as_i64().unwrap_or(3600) - 60;
         self.save_auth(&a);
         Ok(a.access_token)
+    }
+
+    fn supa_download(&self, tok: &str, uid: &str) -> Result<Option<SyncDoc>, String> {
+        let c = self.supa().ok_or("Brak serwera kont")?;
+        let v: serde_json::Value = agent()
+            .get(&format!("{}/rest/v1/ferrnote_docs?select=doc&user_id=eq.{}", c.url, enc(uid)))
+            .set("apikey", &c.anon_key)
+            .set("Authorization", &format!("Bearer {tok}"))
+            .call()
+            .map_err(supa_err)?
+            .into_json()
+            .map_err(|e| e.to_string())?;
+        match v.as_array().and_then(|a| a.first()) {
+            Some(row) => serde_json::from_value(row["doc"].clone()).map(Some).map_err(|e| format!("Uszkodzone dane konta: {e}")),
+            None => Ok(None),
+        }
+    }
+
+    fn supa_upload(&self, tok: &str, uid: &str, doc: &SyncDoc) -> Result<(), String> {
+        let c = self.supa().ok_or("Brak serwera kont")?;
+        agent()
+            .post(&format!("{}/rest/v1/ferrnote_docs?on_conflict=user_id", c.url))
+            .set("apikey", &c.anon_key)
+            .set("Authorization", &format!("Bearer {tok}"))
+            .set("Content-Type", "application/json")
+            .set("Prefer", "resolution=merge-duplicates,return=minimal")
+            .send_json(serde_json::json!({ "user_id": uid, "doc": doc, "updated_at": chrono::Utc::now().to_rfc3339() }))
+            .map_err(supa_err)?;
+        Ok(())
     }
 
     fn find_file(&self, tok: &str) -> Result<Option<String>, String> {
@@ -370,10 +529,16 @@ impl Sync {
         let _ = app.emit("sync-status", ());
         let res = (|| -> Result<bool, String> {
             let tok = self.token()?;
-            let id = self.find_file(&tok)?;
-            let remote = match &id {
-                Some(id) => Some(self.download(&tok, id)?),
-                None => None,
+            let auth = self.auth.lock().unwrap().clone().ok_or("Nie zalogowano")?;
+            let email_mode = auth.provider == "email";
+            let id = if email_mode { None } else { self.find_file(&tok)? };
+            let remote = if email_mode {
+                self.supa_download(&tok, &auth.user_id)?
+            } else {
+                match &id {
+                    Some(id) => Some(self.download(&tok, id)?),
+                    None => None,
+                }
             };
             let st = app.state::<AppState>();
             let (changed, local) = {
@@ -390,7 +555,11 @@ impl Sync {
                 (changed, after)
             };
             if remote.as_ref() != Some(&local) {
-                self.upload(&tok, id.as_deref(), &local)?;
+                if email_mode {
+                    self.supa_upload(&tok, &auth.user_id, &local)?;
+                } else {
+                    self.upload(&tok, id.as_deref(), &local)?;
+                }
             }
             Ok(changed)
         })();
@@ -445,6 +614,39 @@ pub fn spawn_worker(app: AppHandle) {
             }
         })
         .expect("sync thread");
+}
+
+fn read_auth(dir: &std::path::Path) -> Option<Auth> {
+    fs::read_to_string(dir.join("auth.json")).ok().and_then(|s| serde_json::from_str(&s).ok())
+}
+
+fn supa_err(e: ureq::Error) -> String {
+    match e {
+        ureq::Error::Status(code, r) => {
+            let body = r.into_string().unwrap_or_default();
+            let v: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+            let msg = ["error_description", "msg", "message", "error"].iter().find_map(|k| v[*k].as_str()).unwrap_or("").to_string();
+            let low = msg.to_lowercase();
+            if low.contains("invalid login") {
+                "Zły e-mail lub hasło".into()
+            } else if low.contains("already registered") || low.contains("already been registered") {
+                "Konto z tym e-mailem już istnieje – zaloguj się".into()
+            } else if low.contains("not confirmed") {
+                "Potwierdź adres e-mail – kliknij link w wiadomości od Ferrnote".into()
+            } else if low.contains("password") && low.contains("characters") {
+                "Hasło jest za krótkie".into()
+            } else if low.contains("rate limit") || code == 429 {
+                "Za dużo prób – spróbuj za kilka minut".into()
+            } else if low.contains("relation") && low.contains("does not exist") {
+                "Serwer kont nie ma tabeli ferrnote_docs (uruchom supabase/setup.sql)".into()
+            } else if msg.is_empty() {
+                format!("Serwer kont: błąd {code}")
+            } else {
+                format!("Serwer kont: {msg}")
+            }
+        }
+        ureq::Error::Transport(t) => format!("Brak połączenia: {t}"),
+    }
 }
 
 fn email_from_id_token(t: &str) -> Option<String> {
