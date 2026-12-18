@@ -740,8 +740,9 @@ fn apply_autostart(app: &AppHandle, on: bool) {
     }
 }
 
+// async: na Windowsie tworzenie okna w komendzie synchronicznej zawiesza aplikację
 #[tauri::command]
-fn test_alarm(app: AppHandle) {
+async fn test_alarm(app: AppHandle) {
     #[cfg(desktop)]
     {
         let r = Reminder {
@@ -767,15 +768,16 @@ fn pending_alarms(st: State<'_, AppState>) -> Vec<AlarmItem> {
 }
 
 #[tauri::command]
-fn dismiss_alarm(app: AppHandle, id: String) {
+async fn dismiss_alarm(app: AppHandle, id: String) {
     #[cfg(desktop)]
     remove_alarm(&app, &id);
     let _ = (&app, &id);
 }
 
 #[tauri::command]
-fn snooze_alarm(app: AppHandle, st: State<'_, AppState>, id: String) {
+async fn snooze_alarm(app: AppHandle, id: String) {
     {
+        let st = app.state::<AppState>();
         let mut db = st.db.lock().unwrap();
         let mins = db.settings.snooze_minutes as i64;
         if let Some(r) = db.reminders.iter_mut().find(|r| r.id == id) {
