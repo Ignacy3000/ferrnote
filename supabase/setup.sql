@@ -7,6 +7,10 @@ create table if not exists public.ferrnote_docs (
 
 alter table public.ferrnote_docs enable row level security;
 
+-- nowe projekty nie nadają uprawnień automatycznie
+grant select, insert, update, delete on table public.ferrnote_docs to authenticated;
+revoke all on table public.ferrnote_docs from anon;
+
 -- każdy widzi i zmienia tylko swój wiersz
 drop policy if exists "ferrnote_select_own" on public.ferrnote_docs;
 drop policy if exists "ferrnote_insert_own" on public.ferrnote_docs;
