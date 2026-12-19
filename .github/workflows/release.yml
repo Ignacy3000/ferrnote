@@ -53,12 +53,14 @@ jobs:
           & $mk "-DVERSION=$v" installer/ferrnote.nsi
           if ($LASTEXITCODE -ne 0) { throw "makensis failed" }
           Copy-Item dist/stage/Ferrnote.exe dist/Ferrnote.exe
+          Copy-Item dist/stage/FerrnoteLauncher.exe dist/FerrnoteLauncher.exe
       - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: |
             dist/Ferrnote-Setup-*.exe
             dist/Ferrnote.exe
+            dist/FerrnoteLauncher.exe
 
   android:
     runs-on: ubuntu-latest
@@ -139,7 +141,8 @@ jobs:
           NOTES=$(printf '%s' "$MSG" | head -1 | sed 's/\[release\]//g; s/^ *//; s/ *$//')
           jq -n --arg v "$V" --arg url "$BASE/Ferrnote.exe" --arg sha "$(sha256sum dist/Ferrnote.exe | cut -d' ' -f1)" \
                 --arg apk "$BASE/$APKN" --arg apksha "$(sha256sum "$APK" | cut -d' ' -f1)" --arg notes "$NOTES" \
-                '{version:$v, url:$url, sha256:$sha, apk_url:$apk, apk_sha256:$apksha, notes:$notes}' > dist/latest.json
+                --arg lurl "$BASE/FerrnoteLauncher.exe" --arg lsha "$(sha256sum dist/FerrnoteLauncher.exe | cut -d' ' -f1)" \
+                '{version:$v, url:$url, sha256:$sha, apk_url:$apk, apk_sha256:$apksha, launcher_url:$lurl, launcher_sha256:$lsha, notes:$notes}' > dist/latest.json
           cat dist/latest.json
       - uses: softprops/action-gh-release@v2
         with:
@@ -150,5 +153,6 @@ jobs:
           files: |
             dist/Ferrnote-Setup-*.exe
             dist/Ferrnote.exe
+            dist/FerrnoteLauncher.exe
             dist/*.apk
             dist/latest.json

@@ -1415,6 +1415,54 @@ async fn check_update() -> Result<Option<UpdateInfo>, String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Komputer: launcher sam się nie aktualizuje, a to jego ikonę mają skróty i przypięta ikona na pasku.
+/// Aplikacja w tle porównuje go z wersją z ostatniego wydania i w razie różnicy podmienia,
+/// a potem każe Windowsowi odświeżyć ikony.
+#[cfg(windows)]
+fn update_launcher_bg() {
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(25));
+        if let Err(e) = update_launcher() {
+            eprintln!("launcher: {e}");
+        }
+    });
+}
+
+#[cfg(windows)]
+fn update_launcher() -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    let Some(path) = launcher_path() else { return Ok(()) };
+    let Some(url) = update_url() else { return Ok(()) };
+    let v: serde_json::Value = ureq::get(url).timeout(Duration::from_secs(15)).call().map_err(|e| e.to_string())?.into_json().map_err(|e| e.to_string())?;
+    let (Some(lurl), Some(lsha)) = (v["launcher_url"].as_str(), v["launcher_sha256"].as_str()) else { return Ok(()) };
+    let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let local = fs::read(&path).map_err(|e| e.to_string())?;
+    if hex(&Sha256::digest(&local)).eq_ignore_ascii_case(lsha) {
+        return Ok(()); // już aktualny
+    }
+    let mut buf = Vec::new();
+    let rd = ureq::get(lurl).timeout(Duration::from_secs(120)).call().map_err(|e| e.to_string())?.into_reader();
+    std::io::Read::read_to_end(&mut std::io::Read::take(rd, 60 << 20), &mut buf).map_err(|e| e.to_string())?;
+    if !hex(&Sha256::digest(&buf)).eq_ignore_ascii_case(lsha) {
+        return Err("zła suma kontrolna launchera".into());
+    }
+    let dir = path.parent().ok_or("brak folderu")?;
+    let tmp = dir.join("FerrnoteLauncher.new");
+    let old = dir.join("FerrnoteLauncher.old");
+    fs::write(&tmp, &buf).map_err(|e| e.to_string())?;
+    let _ = fs::remove_file(&old);
+    fs::rename(&path, &old).map_err(|e| e.to_string())?; // działa też, gdy launcher jest uruchomiony
+    if let Err(e) = fs::rename(&tmp, &path) {
+        let _ = fs::rename(&old, &path);
+        return Err(e.to_string());
+    }
+    let _ = fs::remove_file(&old);
+    // odśwież pamięć ikon (skróty, Menu Start, przypięta ikona na pasku)
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("ie4uinit.exe").arg("-show").creation_flags(0x0800_0000).spawn();
+    Ok(())
+}
+
 /// FerrnoteLauncher.exe obok aplikacji (instalacja z instalatora).
 fn launcher_path() -> Option<PathBuf> {
     if !cfg!(windows) {
@@ -1558,6 +1606,8 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 apply_autostart(&handle, autostart);
+                #[cfg(windows)]
+                update_launcher_bg();
                 let open_i = MenuItem::with_id(app, "open", "Otwórz Ferrnote", true, None::<&str>)?;
                 let mute_i = MenuItem::with_id(app, "mute", "Wycisz dzwonek", true, None::<&str>)?;
                 let sync_i = MenuItem::with_id(app, "sync", "Synchronizuj teraz", true, None::<&str>)?;
