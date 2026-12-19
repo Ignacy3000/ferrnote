@@ -57,10 +57,10 @@ textarea, input[type="text"], input[type="search"] { user-select: text; }
 
 /* ───────── tło ───────── */
 .backdrop { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
-.orb { position: absolute; border-radius: 50%; filter: blur(90px); opacity: .5; will-change: transform; }
-.orb.a { width: 620px; height: 620px; left: -160px; top: -220px; background: radial-gradient(circle, var(--orb1), transparent 68%); animation: drift-a 26s ease-in-out infinite alternate; }
-.orb.b { width: 560px; height: 560px; right: -180px; bottom: -220px; background: radial-gradient(circle, var(--orb2), transparent 66%); opacity: .38; animation: drift-b 30s ease-in-out infinite alternate; }
-.orb.c { width: 380px; height: 380px; left: 45%; top: 30%; background: radial-gradient(circle, var(--orb3), transparent 70%); opacity: .2; animation: drift-c 34s ease-in-out infinite alternate; }
+.orb { position: absolute; border-radius: 50%; opacity: .42; will-change: transform; contain: strict; pointer-events: none; }
+.orb.a { width: 620px; height: 620px; left: -160px; top: -220px; background: radial-gradient(circle, var(--orb1), transparent 74%); animation: drift-a 26s ease-in-out infinite alternate; }
+.orb.b { width: 560px; height: 560px; right: -180px; bottom: -220px; background: radial-gradient(circle, var(--orb2), transparent 74%); opacity: .33; animation: drift-b 30s ease-in-out infinite alternate; }
+.orb.c { width: 380px; height: 380px; left: 45%; top: 30%; background: radial-gradient(circle, var(--orb3), transparent 75%); opacity: .17; animation: drift-c 34s ease-in-out infinite alternate; }
 @keyframes drift-a { to { transform: translate(140px, 90px) scale(1.12); } }
 @keyframes drift-b { to { transform: translate(-120px, -70px) scale(1.15); } }
 @keyframes drift-c { to { transform: translate(-200px, 120px) scale(.85); } }
@@ -577,3 +577,7 @@ img.avatar { object-fit: cover; padding: 0; }
 .snd .nm b, .snd .nm small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .snd .icon-btn { flex: none; }
 @media (min-width: 900px) { .snd.own { grid-column: span 2; } }
+
+/* ───────── oszczędzanie: okno w tle / zminimalizowane ───────── */
+body.idle .orb, body.idle .imp-ico { animation-play-state: paused; }
+body.away *, body.away *::before, body.away *::after { animation-play-state: paused !important; }

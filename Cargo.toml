@@ -6,4 +6,10 @@ resolver = "2"
 opt-level = "s"
 strip = true
 panic = "abort"
-codegen-units = 8
+# jedna jednostka kompilacji + LTO: mniejszy i szybszy plik (dłuższy build w CI)
+codegen-units = 1
+lto = true
+
+# launcher robi niewiele – najmniejszy możliwy rozmiar
+[profile.release.package.ferrnote-launcher]
+opt-level = "z"

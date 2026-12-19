@@ -108,11 +108,20 @@ pub struct ProfileInfo {
 fn profiles_path(root: &Path) -> PathBuf {
     root.join("profiles.json")
 }
+/// profiles.json trzymamy w pamięci – snapshot jest wołany przy każdej akcji
+static PROFILES: Mutex<Option<Profiles>> = Mutex::new(None);
 fn read_profiles(root: &Path) -> Profiles {
-    fs::read_to_string(profiles_path(root)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    let mut c = PROFILES.lock().unwrap();
+    if let Some(p) = c.as_ref() {
+        return p.clone();
+    }
+    let p: Profiles = fs::read_to_string(profiles_path(root)).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    *c = Some(p.clone());
+    p
 }
 fn write_profiles(root: &Path, p: &Profiles) {
-    let _ = fs::write(profiles_path(root), serde_json::to_string_pretty(p).unwrap_or_default());
+    let _ = fs::write(profiles_path(root), serde_json::to_string(p).unwrap_or_default());
+    *PROFILES.lock().unwrap() = Some(p.clone());
 }
 fn profile_dir(root: &Path, id: &str) -> PathBuf {
     if id.is_empty() {
@@ -149,7 +158,8 @@ const PLATFORM: &str = if cfg!(target_os = "android") {
 
 impl AppState {
     pub(crate) fn save(&self, db: &Db) -> Result<(), String> {
-        let json = serde_json::to_string_pretty(db).map_err(|e| e.to_string())?;
+        // bez wcięć: mniejszy plik i szybszy zapis (zdjęcie profilu, plan lekcji…)
+        let json = serde_json::to_string(db).map_err(|e| e.to_string())?;
         let path = self.data_path.lock().unwrap().clone();
         let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, json).map_err(|e| e.to_string())?;
@@ -250,6 +260,7 @@ fn sound_wave_of(path: &Path, buckets: usize) -> Option<SoundWave> {
     Some(SoundWave { duration, peaks })
 }
 
+#[cfg(mobile)]
 fn builtin_sound(db: &Db, id: &str) -> String {
     let id = if id.is_empty() { db.settings.default_sound.as_str() } else { id };
     if BUILTIN.contains(&id) {
@@ -445,13 +456,17 @@ fn fire(app: &AppHandle, r: &Reminder) {
     let _ = app.emit("alarm-fired", r.id.clone());
 }
 
-/// Komputer: co 5 s sprawdza, czy coś ma zadzwonić. (Na Androidzie robi to system – AlarmManager.)
+/// Komputer: budzi się na początku każdej minuty (godziny i drzemki mają dokładność do minuty),
+/// zamiast co 5 s – mniej wybudzeń procesora, a dzwonek gra dokładnie o :00. (Android: AlarmManager.)
 #[cfg(desktop)]
 fn scheduler(app: AppHandle) {
     std::thread::Builder::new()
         .name("ferrnote-scheduler".into())
         .spawn(move || loop {
-            std::thread::sleep(Duration::from_secs(5));
+            let n = Local::now();
+            let ms = chrono::Timelike::second(&n) as u64 * 1000 + n.timestamp_subsec_millis().min(999) as u64;
+            // do następnej pełnej minuty (+150 ms zapasu)
+            std::thread::sleep(Duration::from_millis(60_000 - ms.min(59_999) + 150));
             let now = now_naive();
             let st = app.state::<AppState>();
             let mut due: Vec<Reminder> = Vec::new();
@@ -1116,7 +1131,7 @@ fn activate(app: &AppHandle, id: &str, adopt_guest: bool) -> Result<(), String> 
         let g = load_db(&guest_path);
         // dane bez konta trafiają do pierwszego konta, a „gość” zaczyna od zera
         let empty = Db { settings: settings.clone(), sounds: sounds.clone(), ..Default::default() };
-        let _ = fs::write(&guest_path, serde_json::to_string_pretty(&empty).unwrap_or_default());
+        let _ = fs::write(&guest_path, serde_json::to_string(&empty).unwrap_or_default());
         g
     } else {
         load_db(&new_path)

@@ -1558,12 +1558,24 @@ $(".winbtns").addEventListener("click", (e) => {
   await render({ anim: false });
   $("#view").classList.remove("noanim");
   refreshSide();
-  setInterval(() => { const c = $("#clock"); if (c) c.innerHTML = clockHtml(); }, 1000);
+  // zegar i odświeżanie tylko gdy okno jest widoczne – w trayu nic się nie liczy
+  setInterval(() => { if (document.hidden) return; const c = $("#clock"); if (c) c.innerHTML = clockHtml(); }, 1000);
   let lastDay = todayIso();
-  setInterval(() => {
+  const tickSide = () => {
     refreshSide();
     if (todayIso() !== lastDay) { lastDay = todayIso(); if (!isTyping()) render(); }
-  }, 30000);
+  };
+  setInterval(() => { if (!document.hidden) tickSide(); }, 30000);
+  // animacje tła zatrzymane, gdy okno jest schowane albo nieaktywne
+  const idle = () => {
+    // schowane (tray / tło telefonu): wszystko stoi; nieaktywne okno na komputerze: tylko ozdobne tło
+    document.body.classList.toggle("away", document.hidden);
+    document.body.classList.toggle("idle", document.hidden || (S.platform !== "android" && !document.hasFocus()));
+  };
+  document.addEventListener("visibilitychange", () => { idle(); if (!document.hidden) tickSide(); });
+  window.addEventListener("blur", idle);
+  window.addEventListener("focus", idle);
+  idle();
   const refresh = async () => {
     await load(); refreshSide();
     if (!isTyping() && !$("#modal").classList.contains("open")) render();

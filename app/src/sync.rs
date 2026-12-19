@@ -164,6 +164,7 @@ impl Sync {
         *self.dir.lock().unwrap() = dir;
         self.last_ok.store(0, Ordering::Relaxed);
         self.due_at.store(now_s() + 1, Ordering::Relaxed);
+        wake_worker();
         let mut st = self.status.lock().unwrap();
         st.last_sync.clear();
         st.error.clear();
@@ -221,7 +222,7 @@ impl Sync {
     /// Zapisz sesję w folderze bieżącego konta.
     pub fn save_auth(&self, a: &Auth) {
         let dir = self.dir.lock().unwrap().clone();
-        let _ = fs::write(dir.join("auth.json"), serde_json::to_string_pretty(a).unwrap_or_default());
+        let _ = fs::write(dir.join("auth.json"), serde_json::to_string(a).unwrap_or_default());
         *self.auth.lock().unwrap() = Some(a.clone());
     }
 
@@ -247,6 +248,7 @@ impl Sync {
     /// Zaznacz, że dane się zmieniły – synchronizacja ruszy za kilka sekund.
     pub fn mark_dirty(&self) {
         self.due_at.store(now_s() + 4, Ordering::Relaxed);
+        wake_worker();
     }
 
     /// Logowanie Google: otwiera przeglądarkę i czeka na powrót. Zwraca sesję – zapisuje ją wywołujący,
@@ -583,24 +585,39 @@ impl Sync {
     }
 }
 
+static WORKER: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
+/// Budzi wątek synchronizacji (po zmianie danych / logowaniu).
+fn wake_worker() {
+    if let Some(t) = WORKER.get() {
+        t.unpark();
+    }
+}
+
 /// Wątek w tle: synchronizacja po zmianach (z opóźnieniem) i co 5 minut.
+/// Śpi, dopóki nie ma nic do zrobienia (zamiast budzić się co sekundę).
 pub fn spawn_worker(app: AppHandle) {
     std::thread::Builder::new()
         .name("ferrnote-sync".into())
         .spawn(move || {
+            let _ = WORKER.set(std::thread::current());
             // pierwsza synchronizacja zaraz po starcie
             app.state::<Sync>().due_at.store(now_s() + 2, Ordering::Relaxed);
             let mut fails = 0u32;
+            let mut wait = 1i64;
             loop {
-                std::thread::sleep(Duration::from_secs(1));
+                std::thread::park_timeout(Duration::from_secs(wait.clamp(1, 300) as u64));
                 let s = app.state::<Sync>();
                 if s.auth.lock().unwrap().is_none() {
+                    wait = 300;
                     continue;
                 }
                 let now = now_s();
                 let due = s.due_at.load(Ordering::Relaxed);
                 let backoff = 300i64.max(60 * 2i64.pow(fails.min(5)));
-                let periodic = now - s.last_ok.load(Ordering::Relaxed) >= backoff;
+                let next_periodic = s.last_ok.load(Ordering::Relaxed) + backoff;
+                // kiedy obudzić się następnym razem: najbliższe z (zaplanowana, okresowa)
+                wait = if due != 0 { (due - now).min(next_periodic - now) } else { next_periodic - now };
+                let periodic = now >= next_periodic;
                 if (due != 0 && now >= due) || periodic {
                     s.due_at.store(0, Ordering::Relaxed);
                     match s.sync_now(&app) {
@@ -610,6 +627,7 @@ pub fn spawn_worker(app: AppHandle) {
                             s.last_ok.store(now, Ordering::Relaxed);
                         }
                     }
+                    wait = 1; // przelicz termin po synchronizacji
                 }
             }
         })
