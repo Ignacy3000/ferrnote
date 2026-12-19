@@ -1127,8 +1127,9 @@ async function editSound(id, fresh = false) {
     };
     const play = () => {
       stop();
-      const len = Math.min(8, endOf() - st.start);
-      api("preview_sound", { id, start: st.start, end: st.start + len, gain: st.vol });
+      // cały zaznaczony fragment, raz
+      const len = endOf() - st.start;
+      api("preview_sound", { id, start: st.start, end: endOf(), gain: st.vol });
       st.playing = true; st.t0 = performance.now(); head.style.opacity = 1;
       $("#sPlay", dlg).innerHTML = `${ICON.stop}Zatrzymaj`;
       const tick = () => {
@@ -1142,7 +1143,6 @@ async function editSound(id, fresh = false) {
     $("#sPlay", dlg).addEventListener("click", () => (st.playing ? stop() : play()));
     $("#sAll", dlg).addEventListener("click", () => { st.start = 0; st.end = 0; paint(); });
     $("#sVol", dlg).addEventListener("input", (e) => { st.vol = Number(e.target.value); $("#sVolVal", dlg).textContent = `${Math.round(st.vol * 100)}%`; });
-    $("#sVol", dlg).addEventListener("change", () => play());
     // przeciąganie uchwytów / zaznaczanie
     const tAt = (ev) => { const r = wave.getBoundingClientRect(); return Math.min(st.dur, Math.max(0, ((ev.clientX - r.left) / r.width) * st.dur)); };
     let drag = null;
@@ -1164,7 +1164,7 @@ async function editSound(id, fresh = false) {
       else { const d = t - drag.move, len = drag.e - drag.s; st.start = Math.min(Math.max(0, drag.s + d), st.dur - len); st.end = st.start + len; }
       paint();
     });
-    wave.addEventListener("pointerup", () => { if (drag) { drag = null; if (st.end >= st.dur - 0.05) st.end = 0; paint(); play(); } });
+    wave.addEventListener("pointerup", () => { if (drag) { drag = null; if (st.end >= st.dur - 0.05) st.end = 0; paint(); } });
     window.addEventListener("resize", draw);
     $("#sSave", dlg).addEventListener("click", async () => {
       try {

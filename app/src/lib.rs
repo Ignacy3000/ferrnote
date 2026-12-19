@@ -762,8 +762,9 @@ fn preview_sound(app: AppHandle, st: State<'_, AppState>, id: String, start: Opt
             if let Some(v) = start { c.start = v.max(0.0); }
             if let Some(v) = end { c.end = v.max(0.0); }
             if let Some(v) = gain { c.gain = v.clamp(0.0, 1.0); }
-            let len = if c.end > c.start { (c.end - c.start).ceil() as u32 } else { 8 };
-            st.play(c, vol, len.clamp(1, 8), false);
+            // cały wybrany fragment, raz (bez fragmentu: cały utwór, maks. 15 min)
+            let len = if c.end > c.start { (c.end - c.start).ceil() as u32 + 1 } else { 900 };
+            st.play(c, vol, len.clamp(1, 900), false);
         }
     }
     #[cfg(mobile)]

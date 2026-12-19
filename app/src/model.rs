@@ -499,6 +499,10 @@ impl Db {
         if let Some(p) = &r.profile {
             if p.stamp > self.profile.stamp {
                 self.profile = p.clone();
+            } else if p.stamp == self.profile.stamp && self.profile.theme.is_empty() && !p.theme.is_empty() {
+                // starsza wersja aplikacji zgubiła motyw przy tym samym znaczniku – uzupełnij
+                self.profile.theme = p.theme.clone();
+                self.profile.mode = p.mode.clone();
             }
         }
         for (id, t) in &r.deleted {
@@ -525,6 +529,15 @@ impl Db {
                         *l = rr.clone();
                         l.arm(now);
                         l.snoozed_until = snooze;
+                    } else if rr.updated == l.updated {
+                        // Ten sam znacznik, ale starsza wersja aplikacji mogła zgubić nowe pola
+                        // (emoji, głośność) – bez tego nigdy by do siebie nie dotarły.
+                        if l.emoji.is_empty() && !rr.emoji.is_empty() {
+                            l.emoji = rr.emoji.clone();
+                        }
+                        if l.volume.is_none() && rr.volume.is_some() {
+                            l.volume = rr.volume;
+                        }
                     }
                 }
                 None => {
@@ -847,5 +860,27 @@ mod tests {
         let db = Db { reminders: vec![rem("2026-12-01", "09:00", Repeat::Weekly)], ..Default::default() };
         let o = db.occurrences(parse_date("2026-12-01").unwrap(), parse_date("2026-12-31").unwrap());
         assert_eq!(o.len(), 5);
+    }
+
+    #[test]
+    fn merge_fills_lost_emoji() {
+        let now = dt("2026-03-05T07:00");
+        let mut pc = Db::default();
+        let mut r = Reminder { id: "a".into(), title: "Leki".into(), date: "2026-03-05".into(), time: "08:00".into(), updated: 5, ..Default::default() };
+        r.emoji = "💊".into();
+        r.volume = Some(0.5);
+        pc.reminders.push(r.clone());
+        // telefon ze starszą wersją: to samo przypomnienie, ten sam znacznik, bez emoji
+        let mut phone = Db::default();
+        let mut old = r.clone();
+        old.emoji.clear();
+        old.volume = None;
+        phone.reminders.push(old);
+        phone.merge(&pc.to_sync(), now);
+        assert_eq!(phone.reminders[0].emoji, "💊");
+        assert_eq!(phone.reminders[0].volume, Some(0.5));
+        // i w drugą stronę nic nie psuje
+        pc.merge(&phone.to_sync(), now);
+        assert_eq!(pc.reminders[0].emoji, "💊");
     }
 }
