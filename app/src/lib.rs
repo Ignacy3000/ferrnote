@@ -1573,9 +1573,11 @@ pub fn run() {
             }
             db.sounds.sort_by_key(|s| !s.builtin);
 
+            // ikona do powiadomień – nadpisywana, gdy w nowej wersji jest inna
             let icon_path = dir.join("icon.png");
-            if !icon_path.exists() {
-                let _ = fs::write(&icon_path, include_bytes!("../icons/128x128@2x.png"));
+            let icon_bytes: &[u8] = include_bytes!("../icons/128x128@2x.png");
+            if fs::read(&icon_path).map(|b| b != icon_bytes).unwrap_or(true) {
+                let _ = fs::write(&icon_path, icon_bytes);
             }
             #[cfg(windows)]
             register_aumid(&icon_path);
