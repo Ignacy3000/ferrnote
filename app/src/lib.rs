@@ -1029,7 +1029,10 @@ fn save_fx(app: AppHandle, st: State<'_, AppState>, fx: String, level: f32) -> R
     const OK: [&str; 8] = ["off", "weather", "snow", "rain", "flowers", "hearts", "leaves", "stars"];
     {
         let mut db = st.db.lock().unwrap();
-        db.profile.fx = if OK.contains(&fx.as_str()) { fx } else { "off".into() };
+        // kilka efektów naraz: "snow,stars"
+        let mut list: Vec<&str> = fx.split(',').map(str::trim).filter(|k| *k != "off" && OK.contains(k)).collect();
+        list.dedup();
+        db.profile.fx = if list.is_empty() { "off".into() } else { list.join(",") };
         db.profile.fx_level = level.clamp(0.05, 1.0);
         db.profile.stamp = now_ms();
         st.save(&db)?;

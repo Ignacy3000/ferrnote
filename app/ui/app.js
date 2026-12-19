@@ -394,17 +394,27 @@ async function librusRefresh() {
 
 // ───────── efekty w tle ─────────
 const WX = { state: "idle", data: null, err: "", timer: 0, at: 0 };
-const fxCfg = () => { const p = S.db?.profile || {}; return { fx: p.fx || "off", level: p.fx_level || 0.5 }; };
-/** Włącza właściwy efekt (przy „według pogody” – ten, który wynika z pogody). */
+/** Zapis efektów: lista po przecinku, np. "snow,stars" (puste / "off" = wyłączone). */
+const fxCfg = () => {
+  const p = S.db?.profile || {};
+  const list = (p.fx || "off").split(",").map((x) => x.trim()).filter((x) => x && x !== "off");
+  return { list, level: p.fx_level || 0.5 };
+};
+/** Włącza wybrane efekty (przy „według pogody” – dokłada śnieg/deszcz, gdy naprawdę pada). */
 function applyFx() {
-  if (typeof setFx !== "function") return;
-  const { fx, level } = fxCfg();
-  if (S.db?.settings?.reduce_motion) return setFx("off");
-  if (fx !== "weather") { clearInterval(WX.timer); WX.timer = 0; return setFx(fx, level); }
-  if (WX.data) { const [k, w] = fxFromWeather(WX.data.code); setFx(k, Math.min(1, w * (level / 0.5))); }
-  else setFx("off");
-  if (!WX.timer) { WX.timer = setInterval(() => !document.hidden && refreshWeather(), 30 * 60 * 1000); }
-  if (!WX.at || Date.now() - WX.at > 25 * 60 * 1000) refreshWeather();
+  if (typeof setFxList !== "function") return;
+  const { list, level } = fxCfg();
+  if (S.db?.settings?.reduce_motion || !list.length) { clearInterval(WX.timer); WX.timer = 0; return setFxList([]); }
+  const out = new Map(list.filter((k) => k !== "weather").map((k) => [k, level]));
+  if (list.includes("weather")) {
+    if (WX.data) {
+      const [k, w] = fxFromWeather(WX.data.code);
+      if (k !== "off") out.set(k, Math.max(out.get(k) || 0, Math.min(1, w * (level / 0.5))));
+    }
+    if (!WX.timer) WX.timer = setInterval(() => !document.hidden && refreshWeather(), 30 * 60 * 1000);
+    if (!WX.at || Date.now() - WX.at > 25 * 60 * 1000) refreshWeather();
+  } else { clearInterval(WX.timer); WX.timer = 0; }
+  setFxList([...out.entries()]);
 }
 function refreshWeather() {
   if (!navigator.geolocation) { WX.state = "err"; WX.err = "To urządzenie nie udostępnia lokalizacji."; return paintWx(); }
@@ -414,7 +424,7 @@ function refreshWeather() {
       WX.data = await api("weather", { lat: pos.coords.latitude, lon: pos.coords.longitude });
       WX.state = "ok"; WX.err = "";
     } catch (e) { WX.state = "err"; WX.err = String(e); }
-    paintWx(); if (fxCfg().fx === "weather") applyFx();
+    paintWx(); if (fxCfg().list.includes("weather")) applyFx();
   }, (e) => {
     WX.state = "err";
     WX.err = e.code === 1 ? "Brak zgody na lokalizację – zezwól w ustawieniach systemu." : "Nie udało się ustalić lokalizacji (włącz usługi lokalizacji).";
@@ -422,12 +432,12 @@ function refreshWeather() {
   }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 30 * 60 * 1000 });
 }
 function wxHtml() {
-  if (fxCfg().fx !== "weather") return "";
+  if (!fxCfg().list.includes("weather")) return "";
   if (WX.state === "loading") return `<span class="wx">📍 Sprawdzam pogodę…</span>`;
   if (WX.state === "err") return `<span class="wx err">⚠️ ${esc(WX.err)} <button class="btn ghost sm" data-wx-retry>Spróbuj ponownie</button></span>`;
   if (WX.data) {
     const [k] = fxFromWeather(WX.data.code);
-    const what = { snow: "pada śnieg", rain: "pada deszcz", off: "nic nie pada – tło spokojne" }[k];
+    const what = { snow: "pada śnieg", rain: "pada deszcz", off: "nic nie pada" }[k];
     return `<span class="wx">📍 Teraz u Ciebie: <b>${esc(weatherLabel(WX.data.code))}</b>, ${Math.round(WX.data.temp)}°C · ${what}</span>`;
   }
   return "";
@@ -1245,8 +1255,9 @@ VIEWS.settings = async () => {
         <div class="sub" style="color:var(--faint);font-size:12px;margin-top:8px">Motyw jest wspólny dla konta – zmieni się też na Twoich innych urządzeniach.</div>
       </div>
       <div class="card" style="--i:0;grid-column:1/-1"><h3><span class="dot"></span>Efekty w tle</h3>
-        <div class="fx-grid">${FX_LIST.map(([id, name, ico]) => `<button class="fx-opt ${id === fxCfg().fx ? "on" : ""}" data-fx="${id}"><span>${ico}</span><b>${name}</b></button>`).join("")}</div>
-        <div class="vol-row fx-lvl" ${fxCfg().fx === "off" ? "hidden" : ""}><span class="sub" style="font-size:12.5px;color:var(--muted);white-space:nowrap">Intensywność</span>
+        <div class="fx-grid">${FX_LIST.map(([id, name, ico]) => `<button class="fx-opt ${(id === "off" ? !fxCfg().list.length : fxCfg().list.includes(id)) ? "on" : ""}" data-fx="${id}"><span>${ico}</span><b>${name}</b></button>`).join("")}</div>
+        <div class="sub" style="color:var(--faint);font-size:12px;margin-top:6px">Możesz zaznaczyć kilka naraz, np. śnieg i gwiazdki. Efekty uciekają przed kursorem i palcem.</div>
+        <div class="vol-row fx-lvl" ${fxCfg().list.length ? "" : "hidden"}><span class="sub" style="font-size:12.5px;color:var(--muted);white-space:nowrap">Intensywność</span>
           <input class="range" type="range" min="0.1" max="1" step="0.05" id="fxLvl" value="${fxCfg().level}"><span class="val" id="fxLvlVal">${Math.round(fxCfg().level * 100)}%</span></div>
         <div id="wxInfo" class="wx-box">${wxHtml()}</div>
         <div class="sub" style="color:var(--faint);font-size:12px;margin-top:8px">„Według pogody” używa lokalizacji urządzenia: śnieg i deszcz pojawiają się tylko wtedy, gdy naprawdę pada.${S.db.settings.reduce_motion ? " Efekty są wyłączone, bo włączone jest ograniczenie animacji." : ""}</div>
@@ -1334,19 +1345,23 @@ VIEWS.settings = async () => {
       const saveFx = async (fx, level) => {
         S.db.profile = { ...(S.db.profile || {}), fx, fx_level: level };
         applyFx(); paintWx();
-        $(".fx-lvl", el).hidden = fx === "off";
+        $(".fx-lvl", el).hidden = !fxCfg().list.length;
+        $$("[data-fx]", el).forEach((x) => x.classList.toggle("on", x.dataset.fx === "off" ? !fxCfg().list.length : fxCfg().list.includes(x.dataset.fx)));
         try { apply(await api("save_fx", { fx, level })); } catch (e) { toast(String(e)); }
       };
       $$("[data-fx]", el).forEach((b) => b.addEventListener("click", () => {
-        $$("[data-fx]", el).forEach((x) => x.classList.toggle("on", x === b));
-        if (b.dataset.fx === "weather") WX.at = 0;
-        saveFx(b.dataset.fx, fxCfg().level);
+        const id = b.dataset.fx;
+        let list = fxCfg().list;
+        if (id === "off") list = [];
+        else if (list.includes(id)) list = list.filter((x) => x !== id);
+        else { list = [...list, id]; if (id === "weather") WX.at = 0; }
+        saveFx(list.length ? list.join(",") : "off", fxCfg().level);
       }));
       $("#fxLvl", el).addEventListener("input", (e) => {
         $("#fxLvlVal", el).textContent = `${Math.round(e.target.value * 100)}%`;
         S.db.profile = { ...(S.db.profile || {}), fx_level: Number(e.target.value) }; applyFx();
       });
-      $("#fxLvl", el).addEventListener("change", (e) => saveFx(fxCfg().fx, Number(e.target.value)));
+      $("#fxLvl", el).addEventListener("change", (e) => saveFx(fxCfg().list.join(",") || "off", Number(e.target.value)));
       $("#wxInfo", el).addEventListener("click", (e) => { if (e.target.closest("[data-wx-retry]")) refreshWeather(); });
       $("#toSounds", el)?.addEventListener("click", () => go("sounds"));
       $("#huDays", el)?.addEventListener("click", async (e) => {
