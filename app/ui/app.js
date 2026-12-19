@@ -149,6 +149,7 @@ function apply(snap) {
   document.body.classList.toggle("calm", !!S.db.settings.reduce_motion);
   const pr = S.db.profile || {};
   applyTheme(pr.theme || "ferrnote", pr.mode || "dark");
+  applyFx();
   // dźwięki tylko na komputerze
   SFX.configure(S.platform !== "android" && S.db.settings.ui_sounds !== false, S.db.settings.ui_volume ?? 0.4);
 }
@@ -390,6 +391,48 @@ async function librusRefresh() {
   try { await api("librus_refresh"); await load(); toast("Librus aktualny ✦"); } catch (e) { toast(String(e)); }
   await loadLibrus(); render();
 }
+
+// ───────── efekty w tle ─────────
+const WX = { state: "idle", data: null, err: "", timer: 0, at: 0 };
+const fxCfg = () => { const p = S.db?.profile || {}; return { fx: p.fx || "off", level: p.fx_level || 0.5 }; };
+/** Włącza właściwy efekt (przy „według pogody” – ten, który wynika z pogody). */
+function applyFx() {
+  if (typeof setFx !== "function") return;
+  const { fx, level } = fxCfg();
+  if (S.db?.settings?.reduce_motion) return setFx("off");
+  if (fx !== "weather") { clearInterval(WX.timer); WX.timer = 0; return setFx(fx, level); }
+  if (WX.data) { const [k, w] = fxFromWeather(WX.data.code); setFx(k, Math.min(1, w * (level / 0.5))); }
+  else setFx("off");
+  if (!WX.timer) { WX.timer = setInterval(() => !document.hidden && refreshWeather(), 30 * 60 * 1000); }
+  if (!WX.at || Date.now() - WX.at > 25 * 60 * 1000) refreshWeather();
+}
+function refreshWeather() {
+  if (!navigator.geolocation) { WX.state = "err"; WX.err = "To urządzenie nie udostępnia lokalizacji."; return paintWx(); }
+  WX.state = "loading"; WX.at = Date.now(); paintWx();
+  navigator.geolocation.getCurrentPosition(async (pos) => {
+    try {
+      WX.data = await api("weather", { lat: pos.coords.latitude, lon: pos.coords.longitude });
+      WX.state = "ok"; WX.err = "";
+    } catch (e) { WX.state = "err"; WX.err = String(e); }
+    paintWx(); if (fxCfg().fx === "weather") applyFx();
+  }, (e) => {
+    WX.state = "err";
+    WX.err = e.code === 1 ? "Brak zgody na lokalizację – zezwól w ustawieniach systemu." : "Nie udało się ustalić lokalizacji (włącz usługi lokalizacji).";
+    paintWx();
+  }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 30 * 60 * 1000 });
+}
+function wxHtml() {
+  if (fxCfg().fx !== "weather") return "";
+  if (WX.state === "loading") return `<span class="wx">📍 Sprawdzam pogodę…</span>`;
+  if (WX.state === "err") return `<span class="wx err">⚠️ ${esc(WX.err)} <button class="btn ghost sm" data-wx-retry>Spróbuj ponownie</button></span>`;
+  if (WX.data) {
+    const [k] = fxFromWeather(WX.data.code);
+    const what = { snow: "pada śnieg", rain: "pada deszcz", off: "nic nie pada – tło spokojne" }[k];
+    return `<span class="wx">📍 Teraz u Ciebie: <b>${esc(weatherLabel(WX.data.code))}</b>, ${Math.round(WX.data.temp)}°C · ${what}</span>`;
+  }
+  return "";
+}
+function paintWx() { const el = $("#wxInfo"); if (el) el.innerHTML = wxHtml(); }
 
 // ───────── emoji ─────────
 const EMOJI_GRID = [
@@ -1201,6 +1244,13 @@ VIEWS.settings = async () => {
           <span class="theme-sw" style="background:linear-gradient(120deg, ${t.acc2}, ${t.mid} 52%, ${t.acc})"><i style="background:${t.bg}"></i></span><b>${esc(t.name)}</b></button>`).join("")}</div>
         <div class="sub" style="color:var(--faint);font-size:12px;margin-top:8px">Motyw jest wspólny dla konta – zmieni się też na Twoich innych urządzeniach.</div>
       </div>
+      <div class="card" style="--i:0;grid-column:1/-1"><h3><span class="dot"></span>Efekty w tle</h3>
+        <div class="fx-grid">${FX_LIST.map(([id, name, ico]) => `<button class="fx-opt ${id === fxCfg().fx ? "on" : ""}" data-fx="${id}"><span>${ico}</span><b>${name}</b></button>`).join("")}</div>
+        <div class="vol-row fx-lvl" ${fxCfg().fx === "off" ? "hidden" : ""}><span class="sub" style="font-size:12.5px;color:var(--muted);white-space:nowrap">Intensywność</span>
+          <input class="range" type="range" min="0.1" max="1" step="0.05" id="fxLvl" value="${fxCfg().level}"><span class="val" id="fxLvlVal">${Math.round(fxCfg().level * 100)}%</span></div>
+        <div id="wxInfo" class="wx-box">${wxHtml()}</div>
+        <div class="sub" style="color:var(--faint);font-size:12px;margin-top:8px">„Według pogody” używa lokalizacji urządzenia: śnieg i deszcz pojawiają się tylko wtedy, gdy naprawdę pada.${S.db.settings.reduce_motion ? " Efekty są wyłączone, bo włączone jest ograniczenie animacji." : ""}</div>
+      </div>
       <div class="card" style="--i:0;grid-column:1/-1" id="librusCard">${librusCardHtml()}</div>
       <div class="card" style="--i:1"><h3><span class="dot"></span>${android ? "Aplikacja" : "System"}</h3>
         ${android ? "" : sw("autostart", "Uruchamiaj z Windowsem", "Startuje po cichu w zasobniku po włączeniu komputera")}
@@ -1281,6 +1331,23 @@ VIEWS.settings = async () => {
         toast(`Motyw: ${THEMES[b.dataset.theme].name}`);
       }));
       bindSeg(el, "tmode", (v) => saveTheme((S.db.profile || {}).theme || "ferrnote", v));
+      const saveFx = async (fx, level) => {
+        S.db.profile = { ...(S.db.profile || {}), fx, fx_level: level };
+        applyFx(); paintWx();
+        $(".fx-lvl", el).hidden = fx === "off";
+        try { apply(await api("save_fx", { fx, level })); } catch (e) { toast(String(e)); }
+      };
+      $$("[data-fx]", el).forEach((b) => b.addEventListener("click", () => {
+        $$("[data-fx]", el).forEach((x) => x.classList.toggle("on", x === b));
+        if (b.dataset.fx === "weather") WX.at = 0;
+        saveFx(b.dataset.fx, fxCfg().level);
+      }));
+      $("#fxLvl", el).addEventListener("input", (e) => {
+        $("#fxLvlVal", el).textContent = `${Math.round(e.target.value * 100)}%`;
+        S.db.profile = { ...(S.db.profile || {}), fx_level: Number(e.target.value) }; applyFx();
+      });
+      $("#fxLvl", el).addEventListener("change", (e) => saveFx(fxCfg().fx, Number(e.target.value)));
+      $("#wxInfo", el).addEventListener("click", (e) => { if (e.target.closest("[data-wx-retry]")) refreshWeather(); });
       $("#toSounds", el)?.addEventListener("click", () => go("sounds"));
       $("#huDays", el)?.addEventListener("click", async (e) => {
         const b = e.target.closest("[data-hu]"); if (!b) return;

@@ -991,8 +991,8 @@ fn save_profile(app: AppHandle, st: State<'_, AppState>, nick: String, avatar: S
     }
     {
         let mut db = st.db.lock().unwrap();
-        let (theme, mode) = (db.profile.theme.clone(), db.profile.mode.clone());
-        db.profile = Profile { nick: nick.clone(), avatar, stamp: now_ms(), theme, mode };
+        let keep = db.profile.clone();
+        db.profile = Profile { nick: nick.clone(), avatar, stamp: now_ms(), ..keep };
         st.save(&db)?;
     }
     let mut p = read_profiles(&st.root);
@@ -1021,6 +1021,63 @@ fn save_theme(app: AppHandle, st: State<'_, AppState>, theme: String, mode: Stri
     }
     after_data_change(&app, true);
     Ok(st.snapshot())
+}
+
+/// Efekt w tle (śnieg, deszcz, kwiatki…) – wspólny dla konta.
+#[tauri::command]
+fn save_fx(app: AppHandle, st: State<'_, AppState>, fx: String, level: f32) -> Result<Snapshot, String> {
+    const OK: [&str; 8] = ["off", "weather", "snow", "rain", "flowers", "hearts", "leaves", "stars"];
+    {
+        let mut db = st.db.lock().unwrap();
+        db.profile.fx = if OK.contains(&fx.as_str()) { fx } else { "off".into() };
+        db.profile.fx_level = level.clamp(0.05, 1.0);
+        db.profile.stamp = now_ms();
+        st.save(&db)?;
+    }
+    after_data_change(&app, true);
+    Ok(st.snapshot())
+}
+
+#[derive(Serialize, Clone)]
+struct Weather {
+    code: i64,
+    temp: f64,
+    is_day: bool,
+}
+
+/// pamięć podręczna pogody: (szer., dł., kiedy, wynik) – odświeżana co 20 min
+static WEATHER: Mutex<Option<(f64, f64, i64, Weather)>> = Mutex::new(None);
+
+/// Aktualna pogoda z Open-Meteo (bez klucza) dla współrzędnych z GPS.
+#[tauri::command]
+async fn weather(lat: f64, lon: f64) -> Result<Weather, String> {
+    let now = chrono::Utc::now().timestamp();
+    if let Some((a, b, t, w)) = WEATHER.lock().unwrap().as_ref() {
+        if (a - lat).abs() < 0.05 && (b - lon).abs() < 0.05 && now - t < 20 * 60 {
+            return Ok(w.clone());
+        }
+    }
+    let url = format!(
+        "https://api.open-meteo.com/v1/forecast?latitude={lat:.3}&longitude={lon:.3}&current=weather_code,temperature_2m,is_day"
+    );
+    let w = tauri::async_runtime::spawn_blocking(move || -> Result<Weather, String> {
+        let v: serde_json::Value = ureq::get(&url)
+            .timeout(Duration::from_secs(12))
+            .call()
+            .map_err(|e| format!("Pogoda niedostępna: {e}"))?
+            .into_json()
+            .map_err(|e| e.to_string())?;
+        let c = &v["current"];
+        Ok(Weather {
+            code: c["weather_code"].as_i64().unwrap_or(0),
+            temp: c["temperature_2m"].as_f64().unwrap_or(0.0),
+            is_day: c["is_day"].as_i64().unwrap_or(1) == 1,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    *WEATHER.lock().unwrap() = Some((lat, lon, now, w.clone()));
+    Ok(w)
 }
 
 // ───────────────────────── dzień w pigułce ─────────────────────────
@@ -1566,6 +1623,8 @@ pub fn run() {
             ack_day,
             save_profile,
             save_theme,
+            save_fx,
+            weather,
             sound_wave,
             save_sound,
             day_info,

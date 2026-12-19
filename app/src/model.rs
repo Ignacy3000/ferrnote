@@ -220,6 +220,12 @@ pub struct Profile {
     pub theme: String,
     #[serde(default)]
     pub mode: String,
+    /// efekt w tle: off, weather, snow, rain, flowers, hearts, leaves, stars (puste = off)
+    #[serde(default)]
+    pub fx: String,
+    /// intensywność efektu 0..1 (0 = domyślna 0.5)
+    #[serde(default)]
+    pub fx_level: f32,
 }
 
 /// Okazje, przy których warto pomyśleć o prezencie (miesiąc, dzień, nazwa).
@@ -503,6 +509,10 @@ impl Db {
                 // starsza wersja aplikacji zgubiła motyw przy tym samym znaczniku – uzupełnij
                 self.profile.theme = p.theme.clone();
                 self.profile.mode = p.mode.clone();
+            }
+            if p.stamp == self.profile.stamp && self.profile.fx.is_empty() && !p.fx.is_empty() {
+                self.profile.fx = p.fx.clone();
+                self.profile.fx_level = p.fx_level;
             }
         }
         for (id, t) in &r.deleted {
