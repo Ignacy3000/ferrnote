@@ -1652,6 +1652,22 @@ document.addEventListener("pointerdown", (e) => {
 document.addEventListener("change", (e) => {
   if (e.target.matches(".switch input")) SFX.toggle(e.target.checked);
 }, true);
+// dźwięk przy najechaniu na coś klikalnego (tylko mysz, raz na wejście, nie częściej niż co 60 ms)
+{
+  const HOVERABLE = "button, a[href], .chip, .cell, .ym, .sw, .switch, .occ, .note-card, .rem, [data-nav], .theme, .fx-opt, .emo-cell, .flint-app, .flint-by, .snd, .imp-card, .soon-card, select, input[type=range]";
+  let lastEl = null, lastT = 0;
+  document.addEventListener("pointerover", (e) => {
+    if (e.pointerType !== "mouse") return;
+    const el = e.target.closest(HOVERABLE);
+    if (el === lastEl) return;
+    lastEl = el;
+    if (!el || el.disabled) return;
+    const t = performance.now();
+    if (t - lastT < 60) return;
+    lastT = t;
+    SFX.hover();
+  }, true);
+}
 
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 

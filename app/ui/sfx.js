@@ -72,6 +72,8 @@ window.SFX = (() => {
     },
     /** przejście między widokami – miękkie „szuu” */
     view: () => play(() => { whoosh(); tone(880, { dur: 0.12, peak: 0.035, to: 1320, start: 0.08 }); }),
+    /** najechanie kursorem – krótkie, ciche „tik” (jak w SnapCiachu) */
+    hover: () => play(() => { tone(2300, { dur: 0.022, peak: 0.035, to: 2000 }); }),
     /** kliknięcie przycisku */
     click: () => play(() => { tone(1900, { dur: 0.035, peak: 0.09, to: 1300 }); }),
     /** przełącznik w górę / w dół */
