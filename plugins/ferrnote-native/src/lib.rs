@@ -45,6 +45,7 @@ struct ScheduleArgs {
     alarms: Vec<AlarmItem>,
     days: Vec<DayItem>,
     snooze_minutes: u32,
+    lang: String,
 }
 
 #[derive(Serialize)]
@@ -68,11 +69,11 @@ impl<R: Runtime> Native<R> {
         self.handle.run_mobile_plugin::<serde_json::Value>(cmd, args).map_err(|e| e.to_string())
     }
 
-    pub fn schedule(&self, alarms: Vec<AlarmItem>, days: Vec<DayItem>, snooze_minutes: u32) -> Result<(), String> {
+    pub fn schedule(&self, alarms: Vec<AlarmItem>, days: Vec<DayItem>, snooze_minutes: u32, lang: String) -> Result<(), String> {
         #[cfg(target_os = "android")]
-        self.call("schedule", ScheduleArgs { alarms, days, snooze_minutes })?;
+        self.call("schedule", ScheduleArgs { alarms, days, snooze_minutes, lang })?;
         #[cfg(not(target_os = "android"))]
-        let _ = ScheduleArgs { alarms, days, snooze_minutes };
+        let _ = ScheduleArgs { alarms, days, snooze_minutes, lang };
         Ok(())
     }
 

@@ -59,13 +59,20 @@ object Days {
         return load(ctx).filter { it.date == t }
     }
 
+    fun renameChannels(ctx: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        nm.getNotificationChannel(CH_POP)?.let { it.name = Lang.t(ctx, "Ważne dni", "Important days"); nm.createNotificationChannel(it) }
+        nm.getNotificationChannel(CH_SERVICE)?.let { it.name = Lang.t(ctx, "Ważny dzień", "Important day"); nm.createNotificationChannel(it) }
+    }
+
     fun ensureChannels(ctx: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
         if (nm.getNotificationChannel(CH_POP) == null) {
             // wysoka ważność = wyskakuje na górze ekranu, ale bez dźwięku
-            val ch = NotificationChannel(CH_POP, "Ważne dni", NotificationManager.IMPORTANCE_HIGH)
-            ch.description = "Ciche przypomnienie przy każdym włączeniu ekranu w ważny dzień"
+            val ch = NotificationChannel(CH_POP, Lang.t(ctx, "Ważne dni", "Important days"), NotificationManager.IMPORTANCE_HIGH)
+            ch.description = Lang.t(ctx, "Ciche przypomnienie przy każdym włączeniu ekranu w ważny dzień", "A silent reminder every time the screen turns on, on an important day")
             ch.setSound(null, null)
             ch.enableVibration(false)
             nm.createNotificationChannel(ch)
@@ -73,8 +80,8 @@ object Days {
         if (nm.getNotificationChannel(CH_SERVICE) == null) {
             // stary kanał bez licznika na ikonie
             nm.deleteNotificationChannel("ferrnote_day_service")
-            val ch = NotificationChannel(CH_SERVICE, "Ważny dzień", NotificationManager.IMPORTANCE_LOW)
-            ch.description = "Przypomina o ważnym dniu i pokazuje licznik na ikonie Ferrnote"
+            val ch = NotificationChannel(CH_SERVICE, Lang.t(ctx, "Ważny dzień", "Important day"), NotificationManager.IMPORTANCE_LOW)
+            ch.description = Lang.t(ctx, "Przypomina o ważnym dniu i pokazuje licznik na ikonie Ferrnote", "Reminds you of an important day and shows a count on the Ferrnote icon")
             ch.setSound(null, null)
             ch.enableVibration(false)
             ch.setShowBadge(true)
@@ -148,11 +155,11 @@ object Days {
         return PendingIntent.getActivity(ctx, 0x4E0F, launch, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    private fun summary(todays: List<Day>): Pair<String, String> {
+    private fun summary(ctx: Context, todays: List<Day>): Pair<String, String> {
         return if (todays.size == 1) {
-            Pair("Dziś: ${todays[0].title}", todays[0].body)
+            Pair(Lang.t(ctx, "Dziś: ", "Today: ") + todays[0].title, todays[0].body)
         } else {
-            Pair("Dziś ważne dni: ${todays.size}", todays.joinToString(" · ") { it.title })
+            Pair(Lang.t(ctx, "Dziś ważne dni: ", "Important days today: ") + todays.size, todays.joinToString(" · ") { it.title })
         }
     }
 
@@ -162,7 +169,7 @@ object Days {
         val todays = forToday(ctx)
         if (todays.isEmpty() || !Alarms.canNotify(ctx)) return
         ensureChannels(ctx)
-        val (title, body) = summary(todays)
+        val (title, body) = summary(ctx, todays)
         val n = NotificationCompat.Builder(ctx, CH_POP)
             .setSmallIcon(R.drawable.ic_ferrnote_bell)
             .setColor(0xFFE11D48.toInt())
@@ -182,14 +189,14 @@ object Days {
     fun serviceNotification(ctx: Context): Notification {
         ensureChannels(ctx)
         val todays = forToday(ctx)
-        val (title, _) = summary(todays)
+        val (title, _) = summary(ctx, todays)
         return NotificationCompat.Builder(ctx, CH_SERVICE)
             .setNumber(todays.size)
             .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             .setSmallIcon(R.drawable.ic_ferrnote_bell)
             .setColor(0xFF8B3DFF.toInt())
             .setContentTitle(title)
-            .setContentText("Otwórz Ferrnote i odhacz, żeby przestało przypominać")
+            .setContentText(Lang.t(ctx, "Otwórz Ferrnote i odhacz, żeby przestało przypominać", "Open Ferrnote and tick it off to stop the reminders"))
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(openApp(ctx))
             .setOngoing(true)

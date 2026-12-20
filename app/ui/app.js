@@ -13,14 +13,17 @@ const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate(
 const fromIso = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 const todayIso = () => iso(new Date());
-const MONTHS = ["styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień"];
-const MONTHS_GEN = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"];
-const DAYS = ["niedziela", "poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota"];
-const DAYS_PL_PLURAL = ["niedziele", "poniedziałki", "wtorki", "środy", "czwartki", "piątki", "soboty"];
-const DOW = ["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"];
+const EN_UI = window.LANG === "en";
+const MONTHS = EN_UI ? ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+  : ["styczeń", "luty", "marzec", "kwiecień", "maj", "czerwiec", "lipiec", "sierpień", "wrzesień", "październik", "listopad", "grudzień"];
+const MONTHS_GEN = EN_UI ? MONTHS : ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"];
+const DAYS = EN_UI ? ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"] : ["niedziela", "poniedziałek", "wtorek", "środa", "czwartek", "piątek", "sobota"];
+const DAYS_PL_PLURAL = EN_UI ? ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"] : ["niedziele", "poniedziałki", "wtorki", "środy", "czwartki", "piątki", "soboty"];
+const DOW = EN_UI ? ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"] : ["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"];
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-const longDate = (d) => `${d.getDate()} ${MONTHS_GEN[d.getMonth()]} ${d.getFullYear()}`;
-const shortDate = (d) => `${d.getDate()} ${MONTHS_GEN[d.getMonth()]}`;
+// po angielsku: „December 19, 2026” / „December 19”
+const longDate = (d) => (EN_UI ? `${MONTHS[d.getMonth()]} ${d.getDate()}, ${d.getFullYear()}` : `${d.getDate()} ${MONTHS_GEN[d.getMonth()]} ${d.getFullYear()}`);
+const shortDate = (d) => (EN_UI ? `${MONTHS[d.getMonth()]} ${d.getDate()}` : `${d.getDate()} ${MONTHS_GEN[d.getMonth()]}`);
 function rel(dateIso) {
   const diff = Math.round((fromIso(dateIso) - fromIso(todayIso())) / 864e5);
   if (diff === 0) return "dziś";
@@ -149,6 +152,8 @@ function apply(snap) {
   document.body.classList.toggle("calm", !!S.db.settings.reduce_motion);
   const pr = S.db.profile || {};
   applyTheme(pr.theme || "ferrnote", pr.mode || "dark");
+  flintSplash();
+  if (typeof syncAppLang === "function") syncAppLang(S.db.settings.lang || "pl");
   applyFx();
   // dźwięki tylko na komputerze
   SFX.configure(S.platform !== "android" && S.db.settings.ui_sounds !== false, S.db.settings.ui_volume ?? 0.4);
@@ -392,6 +397,19 @@ async function librusRefresh() {
   await loadLibrus(); render();
 }
 
+// ───────── ekran startowy Flint Studio ─────────
+function flintSplash() {
+  if (S.splashed) return;
+  S.splashed = true;
+  if (S.db?.settings?.reduce_motion || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const el = document.createElement("div");
+  el.className = "flint-splash";
+  el.innerHTML = `<div class="fs-in"><img src="flint.svg" alt=""><b>Flint Studio</b><small translate="no">Ferrnote</small></div>`;
+  document.body.appendChild(el);
+  setTimeout(() => el.classList.add("out"), 1250);
+  setTimeout(() => el.remove(), 1900);
+}
+
 // ───────── efekty w tle ─────────
 const WX = { state: "idle", data: null, err: "", timer: 0, at: 0 };
 /** Zapis efektów: lista po przecinku, np. "snow,stars" (puste / "off" = wyłączone). */
@@ -456,7 +474,9 @@ const EMOJI_GRID = [
   ["Inne", "⏰ ⭐ 🔥 ✅ ❗ 🌙 ☀️ 📌"],
 ];
 const EMOJI_HINTS = [
-  [/urodzin|osiemnastk/, "🎂"], [/imienin/, "💐"], [/rocznic|ślub/, "💍"], [/lek|tablet|witamin|pigułk/, "💊"],
+  [/urodzin|osiemnastk|birthday|bday/, "🎂"], [/imienin|name day/, "💐"], [/rocznic|ślub|anniversary|wedding/, "💍"], [/lek|tablet|witamin|pigułk|pill|medicine|vitamin/, "💊"],
+  [/doctor|dentist/, "🩺"], [/workout|gym|training/, "🏋️"], [/test|exam|quiz/, "📝"], [/homework|study|school/, "📚"], [/shopping|groceries/, "🛒"], [/gift|present/, "🎁"],
+  [/call|phone/, "📞"], [/bill|rent|payment/, "💸"], [/flight|airport/, "✈️"], [/trip|holiday|vacation/, "🧳"], [/party/, "🎉"], [/movie|film/, "🎬"], [/dog|walk/, "🐕"], [/christmas/, "🎄"],
   [/lekarz|wizyt|przychodn/, "🩺"], [/dentyst/, "🦷"], [/trening|siłown|gym/, "🏋️"], [/bieg/, "🏃"], [/basen|pływ/, "🏊"], [/rower/, "🚴"],
   [/sprawdzian|kartkówk|egzamin|test/, "📝"], [/zadani|lekcj|nauk|szkoł/, "📚"], [/książ|czyta/, "📖"], [/zakup|sklep|lista/, "🛒"],
   [/prezent/, "🎁"], [/spotkani|zebrani/, "🤝"], [/zadzwoń|telefon|rozmow/, "📞"], [/mail/, "✉️"],
@@ -514,7 +534,7 @@ function pickAvatar() {
 
 // ───────── zapowiedzi urodzin i okazji ─────────
 const GIFT = [[1, 21, "Dzień Babci"], [1, 22, "Dzień Dziadka"], [2, 14, "Walentynki"], [3, 8, "Dzień Kobiet"], [5, 26, "Dzień Matki"], [6, 1, "Dzień Dziecka"], [6, 23, "Dzień Ojca"], [9, 30, "Dzień Chłopaka"], [12, 6, "Mikołajki"], [12, 24, "Wigilia"]];
-const isCelebration = (t) => /urodzin|imienin|rocznic|osiemnastk/i.test(t || "");
+const isCelebration = (t) => /urodzin|imienin|rocznic|osiemnastk|birthday|name day|anniversary|bday/i.test(t || "");
 function upcomingSoon() {
   const s = S.db.settings, horizon = Math.max(14, ...(s.heads_up_days || [7]));
   const out = [], today = fromIso(todayIso());
@@ -553,10 +573,10 @@ function soonHtml() {
 function dailyCardHtml(t) {
   const s = S.db.settings;
   const parts = [];
-  if (s.today_fact !== false) parts.push(`<div class="pill-sec"><small>💡 Ciekawostka</small><p>${esc(pickForDay(FACTS, t, 1))}</p></div>`);
+  if (s.today_fact !== false) parts.push(`<div class="pill-sec"><small>💡 Ciekawostka</small><p>${esc(pickForDay(EN_UI && window.FACTS_EN ? FACTS_EN : FACTS, t, 1))}</p></div>`);
   if (s.today_names !== false) parts.push(`<div class="pill-sec"><small>🎉 Imieniny</small><p id="diNames" class="muted">Sprawdzam…</p></div>`);
   if (s.today_history !== false) parts.push(`<div class="pill-sec"><small>📜 Ten dzień w historii</small><div id="diHist" class="muted">Sprawdzam…</div></div>`);
-  if (s.today_quote !== false) { const q = pickForDay(QUOTES, t, 7); parts.push(`<div class="pill-sec quote"><small>❝ Cytat dnia</small><p>„${esc(q[0])}”</p><span>— ${esc(q[1])}</span></div>`); }
+  if (s.today_quote !== false) { const q = pickForDay(EN_UI && window.QUOTES_EN ? QUOTES_EN : QUOTES, t, 7); parts.push(`<div class="pill-sec quote"><small>❝ Cytat dnia</small><p translate="no">${EN_UI ? "“" : "„"}${esc(q[0])}”</p><span translate="no">— ${esc(q[1])}</span></div>`); }
   if (!parts.length) return "";
   return `<div class="card daily" style="--i:0"><h3><span class="dot"></span>Dzień w pigułce</h3>${parts.join("")}</div>`;
 }
@@ -566,14 +586,16 @@ async function fillDayInfo(el, t) {
   if (!n && !h) return;
   const [y, m, d] = t.split("-").map(Number);
   let info = DAYINFO[t];
-  if (!info) { try { info = DAYINFO[t] = await api("day_info", { month: m, day: d }); } catch (e) { info = null; } }
+  if (!info) { try { info = DAYINFO[t] = await api("day_info", { month: m, day: d, lang: EN_UI ? "en" : "pl" }); } catch (e) { info = null; } }
   if (n) { n.textContent = info && info.names.length ? info.names.join(", ") : "Brak danych – sprawdź połączenie z internetem"; n.classList.toggle("muted", !(info && info.names.length)); }
   if (h) {
     const pool = info ? [...info.events.map((e) => [...e, "🇵🇱"]), ...info.world.map((e) => [...e, "🌍"])] : [];
     if (!pool.length) { h.textContent = "Brak danych – sprawdź połączenie z internetem"; return; }
-    const a = pickForDay(info.events.length ? info.events : pool, t, 3), b = info.world.length ? pickForDay(info.world, t, 5) : null;
+    const a = pickForDay(info.events.length ? info.events : pool, t, 3);
+    let b = info.world.length ? pickForDay(info.world, t, 5) : null;
+    if (b && a && b[1] === a[1]) b = info.world.length > 1 ? info.world[(info.world.indexOf(b) + 1) % info.world.length] : null;
     h.classList.remove("muted");
-    h.innerHTML = [a, b].filter(Boolean).map((e) => `<p class="hist"><b>${esc(e[0])}</b> ${esc(e[1])}</p>`).join("") + `<span class="src">Źródło: Wikipedia</span>`;
+    h.innerHTML = [a, b].filter(Boolean).map((e) => `<p class="hist" translate="no"><b>${esc(e[0])}</b> ${esc(e[1])}</p>`).join("") + `<span class="src">Źródło: Wikipedia</span>`;
   }
 }
 
@@ -713,7 +735,7 @@ async function dayPanel(k, list) {
   const d = fromIso(k);
   return `<aside class="card day-panel">
     <div style="display:flex;align-items:flex-start;gap:8px">
-      <div style="flex:1"><h2>${d.getDate()} ${MONTHS_GEN[d.getMonth()]}</h2><div class="sub">${cap(DAYS[d.getDay()])}, ${d.getFullYear()} · ${rel(k)}</div>
+      <div style="flex:1"><h2>${shortDate(d)}</h2><div class="sub">${cap(DAYS[d.getDay()])}, ${d.getFullYear()} · ${rel(k)}</div>
       ${holidaysOn(k).length ? `<div class="hol-today" style="margin-top:6px">${holidaysOn(k).map((h) => `<span class="${h.off ? "off" : ""}">✦ ${esc(h.name)}</span>`).join("")}</div>` : ""}</div>
       <button class="btn ghost icon-btn" data-cal="close-day" title="Zamknij">✕</button>
     </div>
@@ -1253,6 +1275,7 @@ VIEWS.settings = async () => {
         <div class="themes">${Object.entries(THEMES).map(([id, t]) => `<button class="theme ${id === ((S.db.profile || {}).theme || "ferrnote") ? "on" : ""}" data-theme="${id}">
           <span class="theme-sw" style="background:linear-gradient(120deg, ${t.acc2}, ${t.mid} 52%, ${t.acc})"><i style="background:${t.bg}"></i></span><b>${esc(t.name)}</b></button>`).join("")}</div>
         <div class="sub" style="color:var(--faint);font-size:12px;margin-top:8px">Motyw jest wspólny dla konta – zmieni się też na Twoich innych urządzeniach.</div>
+        <div class="row" style="margin-top:14px;border-top:1px solid var(--line);padding-top:14px"><div class="lbl"><b>Język aplikacji</b><small translate="no">Polski · English</small></div>${segHtml("lang", [["pl", "Polski"], ["en", "English"]], S.db.settings.lang === "en" ? "en" : "pl")}</div>
       </div>
       <div class="card" style="--i:0;grid-column:1/-1"><h3><span class="dot"></span>Efekty w tle</h3>
         <div class="fx-grid">${FX_LIST.map(([id, name, ico]) => `<button class="fx-opt ${(id === "off" ? !fxCfg().list.length : fxCfg().list.includes(id)) ? "on" : ""}" data-fx="${id}"><span>${ico}</span><b>${name}</b></button>`).join("")}</div>
@@ -1302,11 +1325,22 @@ VIEWS.settings = async () => {
         <div class="row"><div class="lbl"><b>Województwo</b><small>Od niego zależą terminy ferii</small></div>
           <select class="input" id="voiv" style="width:200px">${VOIVODESHIPS.map((v) => `<option ${v === (s.voivodeship || "mazowieckie") ? "selected" : ""}>${v}</option>`).join("")}</select></div>
       </div>
-      <div class="card about" style="--i:3;grid-column:1/-1;display:flex;align-items:center;gap:18px">
-        <img src="logo.png" style="width:56px;height:56px;border-radius:14px;box-shadow:var(--glow)">
-        <div style="flex:1"><b style="font:700 18px var(--display)">Ferrnote ${esc(S.version)}</b><div class="sub" style="color:var(--muted)">Notatki, kalendarz roku, coroczne przypomnienia i dzwonki. Napisane w Rust.</div></div>
-        <button class="btn" id="checkUpd">Sprawdź aktualizacje</button>
-        ${android ? "" : `<button class="btn danger" id="quit">${ICON.power}Zakończ aplikację</button>`}
+      <div class="card about" style="--i:3;grid-column:1/-1">
+        <h3><span class="dot"></span>O aplikacji</h3>
+        <div class="about-top">
+          <img class="about-app" src="logo.png" alt="">
+          <div style="flex:1;min-width:180px"><b style="font:700 18px var(--display)">Ferrnote ${esc(S.version)}</b>
+            <div class="sub" style="color:var(--muted)">Notatki, kalendarz roku, coroczne przypomnienia i dzwonki. Napisane w Rust.</div>
+            <button class="flint-by" data-link="https://github.com/Ignacy3000"><img src="flint.svg" alt=""><span>od Flint Studio</span></button>
+          </div>
+          <div class="about-btns"><button class="btn" id="checkUpd">Sprawdź aktualizacje</button>
+          ${android ? "" : `<button class="btn danger" id="quit">${ICON.power}Zakończ aplikację</button>`}</div>
+        </div>
+        <div class="flint-apps"><small>Inne aplikacje Flint Studio</small>
+          <button class="flint-app" data-link="https://github.com/Ignacy3000/Glint"><img src="glint.png" alt=""><span><b>Glint</b><i>Szklane powiadomienia dla Windowsa</i></span></button>
+          <button class="flint-app" data-link="https://github.com/Ignacy3000/SnapCiach"><img src="snapciach.png" alt=""><span><b>SnapCiach</b><i>Szybkie wycinanie ekranu</i></span></button>
+          <button class="flint-app" data-link="https://github.com/Ignacy3000/ferrnote"><img src="logo.png" alt=""><span><b>Ferrnote</b><i>Kod na GitHubie</i></span></button>
+        </div>
       </div>
     </div>`,
     bind: (el) => {
@@ -1331,6 +1365,7 @@ VIEWS.settings = async () => {
       $("#perm", el)?.addEventListener("click", () => api("android_setup", { force: true }));
       bindGoogle(el);
       bindLibrus(el);
+      $$("[data-link]", el).forEach((b) => b.addEventListener("click", () => api("open_link", { url: b.dataset.link }).catch((e) => toast(String(e)))));
       const saveTheme = async (theme, mode) => {
         applyTheme(theme, mode);
         S.db.profile = { ...(S.db.profile || {}), theme, mode };
@@ -1342,6 +1377,10 @@ VIEWS.settings = async () => {
         toast(`Motyw: ${THEMES[b.dataset.theme].name}`);
       }));
       bindSeg(el, "tmode", (v) => saveTheme((S.db.profile || {}).theme || "ferrnote", v));
+      bindSeg(el, "lang", async (v) => {
+        try { apply(await api("save_settings", { settings: { ...S.db.settings, lang: v } })); } catch (e) { toast(String(e)); }
+        setAppLang(v);
+      });
       const saveFx = async (fx, level) => {
         S.db.profile = { ...(S.db.profile || {}), fx, fx_level: level };
         applyFx(); paintWx();

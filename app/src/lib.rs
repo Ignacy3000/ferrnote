@@ -306,7 +306,7 @@ pub(crate) fn after_data_change(app: &AppHandle, local_edit: bool) {
 #[cfg(mobile)]
 fn schedule_native(app: &AppHandle) {
     let st = app.state::<AppState>();
-    let (items, days, snooze) = {
+    let (items, days, snooze, lang) = {
         let db = st.db.lock().unwrap();
         let now = now_naive();
         let today = now.date();
@@ -326,7 +326,7 @@ fn schedule_native(app: &AppHandle) {
                 key: format!("{}@{}", r.id, fmt_dt(at)),
                 id: r.id.clone(),
                 title: r.label(),
-                body: if r.note.trim().is_empty() { format!("Godzina {}", r.time) } else { r.note.clone() },
+                body: if r.note.trim().is_empty() { format!("{} {}", if db.settings.lang == "en" { "At" } else { "Godzina" }, r.time) } else { r.note.clone() },
                 at_ms: local.timestamp_millis(),
                 sound: builtin_sound(&db, &r.sound),
                 ring: r.ring,
@@ -364,13 +364,13 @@ fn schedule_native(app: &AppHandle) {
                     start_ms: start.timestamp_millis(),
                     id: r.id.clone(),
                     title: r.label(),
-                    body: if r.note.trim().is_empty() { "Dziś ważny dzień – otwórz Ferrnote, żeby odhaczyć".into() } else { r.note.clone() },
+                    body: if r.note.trim().is_empty() { model::tr(&db.settings.lang, "Dziś ważny dzień – otwórz Ferrnote, żeby odhaczyć", "Important day today – open Ferrnote to tick it off") } else { r.note.clone() },
                 })
             })
             .collect();
-        (items, days, db.settings.snooze_minutes)
+        (items, days, db.settings.snooze_minutes, db.settings.lang.clone())
     };
-    let _ = app.native().schedule(items, days, snooze);
+    let _ = app.native().schedule(items, days, snooze, lang);
 }
 
 // ───────────────────────── powiadomienia Windows ─────────────────────────
@@ -429,11 +429,11 @@ fn open_alarm_window(app: &AppHandle) {
 #[cfg(desktop)]
 fn fire(app: &AppHandle, r: &Reminder) {
     let st = app.state::<AppState>();
-    let (path, vol, secs, notif) = {
+    let (path, vol, secs, notif, en) = {
         let db = st.db.lock().unwrap();
-        (st.sound_clip(&db, &r.sound), r.volume.unwrap_or(db.settings.volume).clamp(0.0, 1.0), db.settings.ring_seconds, db.settings.notifications)
+        (st.sound_clip(&db, &r.sound), r.volume.unwrap_or(db.settings.volume).clamp(0.0, 1.0), db.settings.ring_seconds, db.settings.notifications, db.settings.lang == "en")
     };
-    let body = if r.note.trim().is_empty() { format!("Godzina {}", r.time) } else { r.note.clone() };
+    let body = if r.note.trim().is_empty() { format!("{} {}", if en { "At" } else { "Godzina" }, r.time) } else { r.note.clone() };
     let label = r.label();
     if !r.ring {
         // ciche przypomnienie: tylko powiadomienie systemowe
@@ -496,12 +496,13 @@ fn scheduler(app: AppHandle) {
                 let mut shown = st.day_toast.lock().unwrap();
                 if *shown != key {
                     *shown = key;
-                    let list: Vec<(String, String)> = {
+                    let (list, en): (Vec<(String, String)>, bool) = {
                         let db = st.db.lock().unwrap();
-                        db.important_days(today, today).into_iter().map(|(_, r)| (r.label(), r.note.clone())).collect()
+                        (db.important_days(today, today).into_iter().map(|(_, r)| (r.label(), r.note.clone())).collect(), db.settings.lang == "en")
                     };
                     for (title, note) in list {
-                        toast(&format!("Dziś: {title}"), if note.trim().is_empty() { "Ważny dzień – odhacz go w Ferrnote" } else { &note });
+                        let (pre, def) = if en { ("Today: ", "Important day – tick it off in Ferrnote") } else { ("Dziś: ", "Ważny dzień – odhacz go w Ferrnote") };
+                        toast(&format!("{pre}{title}"), if note.trim().is_empty() { def } else { &note });
                     }
                 }
             }
@@ -727,8 +728,8 @@ async fn import_sound(app: AppHandle, st: State<'_, AppState>) -> Result<Option<
     let picked = app
         .dialog()
         .file()
-        .set_title("Wybierz dźwięk dzwonka")
-        .add_filter("Dźwięki", &["mp3", "wav", "ogg", "flac"])
+        .set_title(if st.db.lock().unwrap().settings.lang == "en" { "Choose a ringtone sound" } else { "Wybierz dźwięk dzwonka" })
+        .add_filter(if st.db.lock().unwrap().settings.lang == "en" { "Sounds" } else { "Dźwięki" }, &["mp3", "wav", "ogg", "flac"])
         .blocking_pick_file();
     let Some(fp) = picked else { return Ok(None) };
     let src = fp.into_path().map_err(|e| e.to_string())?;
@@ -881,8 +882,8 @@ async fn test_alarm(app: AppHandle) {
     {
         let r = Reminder {
             id: "__test__".into(),
-            title: "Test dzwonka".into(),
-            note: "Tak będzie wyglądać Twoje przypomnienie.".into(),
+            title: tr(&app.state::<AppState>().db.lock().unwrap().settings.lang, "Test dzwonka", "Ringtone test"),
+            note: tr(&app.state::<AppState>().db.lock().unwrap().settings.lang, "Tak będzie wyglądać Twoje przypomnienie.", "This is how your reminder will look."),
             time: Local::now().format("%H:%M").to_string(),
             ring: true,
             ..Default::default()
@@ -1006,6 +1007,15 @@ fn save_profile(app: AppHandle, st: State<'_, AppState>, nick: String, avatar: S
     Ok(st.snapshot())
 }
 
+/// Otwiera w przeglądarce stronę Flint Studio / aplikacji (tylko repozytoria Ignacy3000 na GitHubie).
+#[tauri::command]
+fn open_link(app: AppHandle, url: String) -> Result<(), String> {
+    if !(url == "https://github.com/Ignacy3000" || url.starts_with("https://github.com/Ignacy3000/")) {
+        return Err("Niedozwolony adres".into());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
 /// Motyw kolorów – wspólny dla konta (synchronizowany razem z profilem).
 #[tauri::command]
 fn save_theme(app: AppHandle, st: State<'_, AppState>, theme: String, mode: String) -> Result<Snapshot, String> {
@@ -1095,9 +1105,74 @@ struct DayInfo {
 
 /// Imieniny i wydarzenia z polskiej Wikipedii (strona „18 grudnia”), zapamiętywane na 30 dni.
 #[tauri::command]
-async fn day_info(app: AppHandle, month: u32, day: u32) -> Result<DayInfo, String> {
+async fn day_info(app: AppHandle, month: u32, day: u32, lang: Option<String>) -> Result<DayInfo, String> {
     let root = app.state::<AppState>().root.clone();
+    let en = lang.as_deref() == Some("en");
     tauri::async_runtime::spawn_blocking(move || {
+        let pl = day_info_pl(&root, month, day);
+        if !en {
+            return pl;
+        }
+        // po angielsku: imieniny dalej z polskiej Wikipedii, historia z angielskiej
+        let names = pl.as_ref().map(|i| i.names.clone()).unwrap_or_default();
+        let dir = root.join("dayinfo");
+        let cache = dir.join(format!("{month:02}-{day:02}-en.json"));
+        let now = chrono::Utc::now().timestamp();
+        let cached: Option<DayInfo> = fs::read_to_string(&cache).ok().and_then(|s| serde_json::from_str(&s).ok());
+        if let Some(c) = &cached {
+            if now - c.fetched < 30 * 86400 {
+                return Ok(DayInfo { names, ..c.clone() });
+            }
+        }
+        const EN_MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+        let url = format!(
+            "https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&exsectionformat=wiki&redirects=1&format=json&formatversion=2&titles={}_{day}",
+            EN_MONTHS[month as usize - 1]
+        );
+        let res = ureq::get(&url)
+            .set("User-Agent", "Ferrnote/1.12 (https://github.com/Ignacy3000/ferrnote)")
+            .timeout(Duration::from_secs(12))
+            .call();
+        let v: serde_json::Value = match res.map_err(|e| e.to_string()).and_then(|r| r.into_json().map_err(|e| e.to_string())) {
+            Ok(v) => v,
+            Err(e) => return cached.map(|c| DayInfo { names: names.clone(), ..c }).ok_or(format!("No connection to Wikipedia: {e}")),
+        };
+        let text = v["query"]["pages"][0]["extract"].as_str().unwrap_or("").to_string();
+        let world = parse_en_events(&text);
+        let info = DayInfo { fetched: now, names: Vec::new(), events: Vec::new(), world };
+        let _ = fs::write(&cache, serde_json::to_string(&info).unwrap_or_default());
+        Ok(DayInfo { names, ..info })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Wydarzenia z angielskiej strony dnia: sekcja „Events”, linie „1865 – …”.
+fn parse_en_events(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut in_events = false;
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.starts_with("== ") && line.ends_with(" ==") {
+            in_events = line == "== Events ==";
+            continue;
+        }
+        if !in_events {
+            continue;
+        }
+        if let Some((y, rest)) = line.split_once(" – ") {
+            let y = y.trim();
+            if !y.is_empty() && y.len() <= 9 && y.chars().next().is_some_and(|c| c.is_ascii_digit()) && rest.len() > 10 {
+                out.push((y.to_string(), rest.trim().to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// Polska strona dnia (imieniny + wydarzenia), z pamięcią podręczną na 30 dni.
+fn day_info_pl(root: &Path, month: u32, day: u32) -> Result<DayInfo, String> {
+    {
         const MONTHS: [&str; 12] = ["stycznia", "lutego", "marca", "kwietnia", "maja", "czerwca", "lipca", "sierpnia", "września", "października", "listopada", "grudnia"];
         if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
             return Err("Zła data".to_string());
@@ -1129,9 +1204,7 @@ async fn day_info(app: AppHandle, month: u32, day: u32) -> Result<DayInfo, Strin
         let info = parse_day_page(&text, now);
         let _ = fs::write(&cache, serde_json::to_string(&info).unwrap_or_default());
         Ok(info)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    }
 }
 
 /// Parsuje tekst strony dnia z polskiej Wikipedii.
@@ -1610,11 +1683,13 @@ pub fn run() {
                 apply_autostart(&handle, autostart);
                 #[cfg(windows)]
                 update_launcher_bg();
-                let open_i = MenuItem::with_id(app, "open", "Otwórz Ferrnote", true, None::<&str>)?;
-                let mute_i = MenuItem::with_id(app, "mute", "Wycisz dzwonek", true, None::<&str>)?;
-                let sync_i = MenuItem::with_id(app, "sync", "Synchronizuj teraz", true, None::<&str>)?;
+                let en = app.state::<AppState>().db.lock().unwrap().settings.lang == "en";
+                let l = |pl: &'static str, e: &'static str| if en { e } else { pl };
+                let open_i = MenuItem::with_id(app, "open", l("Otwórz Ferrnote", "Open Ferrnote"), true, None::<&str>)?;
+                let mute_i = MenuItem::with_id(app, "mute", l("Wycisz dzwonek", "Mute ringtone"), true, None::<&str>)?;
+                let sync_i = MenuItem::with_id(app, "sync", l("Synchronizuj teraz", "Sync now"), true, None::<&str>)?;
                 let sep = PredefinedMenuItem::separator(app)?;
-                let quit_i = MenuItem::with_id(app, "quit", "Zakończ", true, None::<&str>)?;
+                let quit_i = MenuItem::with_id(app, "quit", l("Zakończ", "Quit"), true, None::<&str>)?;
                 let menu = Menu::with_items(app, &[&open_i, &mute_i, &sync_i, &sep, &quit_i])?;
                 TrayIconBuilder::with_id("ferrnote-tray")
                     .icon(app.default_window_icon().cloned().expect("icon"))
@@ -1679,6 +1754,7 @@ pub fn run() {
             save_profile,
             save_theme,
             save_fx,
+            open_link,
             weather,
             sound_wave,
             save_sound,
@@ -1733,6 +1809,9 @@ mod tests {
         let t = "18 grudnia – 352. dzień roku.\n\n== Wydarzenia ==\n\n=== W Polsce ===\n1271 – Bolesław Wstydliwy zawarł pokój.\n1970 – Zakończyły się protesty w Gdańsku.\n\n=== Na świecie ===\n1865 – Zniesiono niewolnictwo w USA.\n\n== Urodzili się ==\n1879 – Paul Klee, malarz\n\n== Święta ==\nImieniny obchodzą: Bogusław, Gracjan, Wilibald, Wszemir.\n";
         let d = super::parse_day_page(t, 1);
         assert_eq!(d.names, vec!["Bogusław", "Gracjan", "Wilibald", "Wszemir"]);
+        let e = super::parse_en_events("December 18 is a day.\n\n== Events ==\n\n=== Pre-1600 ===\n218 BC – Second Punic War: Hannibal defeats the Romans.\n\n=== 1901–present ===\n1865 – The Thirteenth Amendment is proclaimed.\n\n== Births ==\n1879 – Paul Klee, painter\n");
+        assert_eq!(e.len(), 2);
+        assert_eq!(e[1].0, "1865");
         assert_eq!(d.events.len(), 2);
         assert_eq!(d.events[1].0, "1970");
         assert_eq!(d.world.len(), 1);

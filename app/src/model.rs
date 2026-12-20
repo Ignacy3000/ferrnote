@@ -146,6 +146,8 @@ pub struct Settings {
     /// dźwięki interfejsu (komputer)
     pub ui_sounds: bool,
     pub ui_volume: f32,
+    /// język interfejsu i powiadomień: "pl" (domyślnie) albo "en"
+    pub lang: String,
 }
 
 impl Default for Settings {
@@ -177,6 +179,7 @@ impl Default for Settings {
             today_quote: true,
             ui_sounds: true,
             ui_volume: 0.4,
+            lang: "pl".into(),
         }
     }
 }
@@ -245,7 +248,28 @@ pub const GIFT_OCCASIONS: &[(u32, u32, &str)] = &[
 /// Czy przypomnienie wygląda na urodziny/imieniny/rocznicę (po nazwie).
 pub fn is_celebration(title: &str) -> bool {
     let t = title.to_lowercase();
-    ["urodzin", "imienin", "rocznic", "osiemnastk"].iter().any(|k| t.contains(k))
+    ["urodzin", "imienin", "rocznic", "osiemnastk", "birthday", "name day", "anniversary", "bday"].iter().any(|k| t.contains(k))
+}
+
+/// Tekst w języku ustawień ("en" albo polski).
+pub fn tr(lang: &str, pl: &str, en: &str) -> String {
+    if lang == "en" { en.to_string() } else { pl.to_string() }
+}
+
+/// Angielskie nazwy okazji z prezentem (powiadomienia po angielsku).
+pub fn occasion_en(name: &str) -> &str {
+    match name {
+        "Dzień Babci" => "Grandma's Day",
+        "Dzień Dziadka" => "Grandpa's Day",
+        "Walentynki" => "Valentine's Day",
+        "Dzień Kobiet" => "Women's Day",
+        "Dzień Matki" => "Mother's Day",
+        "Dzień Dziecka" => "Children's Day",
+        "Dzień Ojca" => "Father's Day",
+        "Dzień Chłopaka" => "Boys' Day",
+        "Mikołajki" => "St Nicholas Day",
+        _ => name,
+    }
 }
 
 /// Sprawdzian/kartkówka (kind = "exam") albo zadanie domowe (kind = "homework") z Librusa.
@@ -591,12 +615,13 @@ impl Db {
                 continue;
             }
             let subj = if it.subject.is_empty() { String::new() } else { format!(" – {}", it.subject) };
+            let en = self.settings.lang == "en";
             let (title, body) = if it.kind == "exam" {
-                let what = if it.title.is_empty() { "Sprawdzian".to_string() } else { it.title.clone() };
-                (format!("Jutro: {what}{subj}"), it.text.clone())
+                let what = if it.title.is_empty() { tr(&self.settings.lang, "Sprawdzian", "Test") } else { it.title.clone() };
+                (format!("{}{what}{subj}", if en { "Tomorrow: " } else { "Jutro: " }), it.text.clone())
             } else {
                 let what = if it.title.is_empty() { it.text.clone() } else { it.title.clone() };
-                (format!("Na jutro: zadanie{subj}"), what)
+                (format!("{}{subj}", if en { "Due tomorrow: homework" } else { "Na jutro: zadanie" }), what)
             };
             out.push((at, format!("school:{}@{}", it.id, fmt_dt(at)), title, body));
         }
@@ -626,12 +651,18 @@ impl Db {
         let st = &self.settings;
         let mut out = Vec::new();
         let Some(t) = parse_time(&st.heads_up_time) else { return out };
-        let when = |n: u32| match n {
-            1 => "Jutro".to_string(),
-            2 => "Pojutrze".to_string(),
-            7 => "Za tydzień".to_string(),
-            14 => "Za dwa tygodnie".to_string(),
-            n => format!("Za {n} dni"),
+        let en = st.lang == "en";
+        let when = |n: u32| match (n, en) {
+            (1, false) => "Jutro".to_string(),
+            (2, false) => "Pojutrze".to_string(),
+            (7, false) => "Za tydzień".to_string(),
+            (14, false) => "Za dwa tygodnie".to_string(),
+            (n, false) => format!("Za {n} dni"),
+            (1, true) => "Tomorrow".to_string(),
+            (2, true) => "In 2 days".to_string(),
+            (7, true) => "In a week".to_string(),
+            (14, true) => "In two weeks".to_string(),
+            (n, true) => format!("In {n} days"),
         };
         let mut day = from.date();
         while day <= to.date() {
@@ -645,13 +676,14 @@ impl Db {
                     let tkey = target.format(DATE_FMT).to_string();
                     if st.heads_up_birthdays {
                         for r in self.reminders.iter().filter(|r| r.enabled && is_celebration(&r.title) && r.occurs_on(target)) {
-                            out.push((at, format!("soon:{}:{}:{}", r.id, tkey, n), format!("{}: {}", when(n), r.label()), "Pomyśl o życzeniach i prezencie 🎁".into()));
+                            out.push((at, format!("soon:{}:{}:{}", r.id, tkey, n), format!("{}: {}", when(n), r.label()), tr(&st.lang, "Pomyśl o życzeniach i prezencie 🎁", "Think about wishes and a gift 🎁")));
                         }
                     }
                     if st.heads_up_occasions {
                         for (m, d, name) in GIFT_OCCASIONS {
                             if target.month() == *m && target.day() == *d {
-                                out.push((at, format!("soon:{name}:{tkey}:{n}"), format!("{}: {name}", when(n)), "Może warto coś przygotować 🎁".into()));
+                                let shown = if en { occasion_en(name) } else { name };
+                                out.push((at, format!("soon:{name}:{tkey}:{n}"), format!("{}: {shown}", when(n)), tr(&st.lang, "Może warto coś przygotować 🎁", "Maybe prepare something 🎁")));
                             }
                         }
                     }

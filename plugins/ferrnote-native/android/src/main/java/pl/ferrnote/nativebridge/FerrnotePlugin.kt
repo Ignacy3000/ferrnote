@@ -44,6 +44,7 @@ class ScheduleArgs {
     var alarms: Array<AlarmArg> = arrayOf()
     var days: Array<DayArg> = arrayOf()
     var snoozeMinutes: Int = 5
+    var lang: String = "pl"
 }
 
 @InvokeArg
@@ -69,6 +70,7 @@ class FerrnotePlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun schedule(invoke: Invoke) {
         val args = invoke.parseArgs(ScheduleArgs::class.java)
+        Lang.set(activity.applicationContext, args.lang)
         val items = args.alarms.map { Alarms.Item(it.key, it.id, it.title, it.body, it.atMs, it.sound, it.ring) }
         Alarms.schedule(activity.applicationContext, items, args.snoozeMinutes)
         val ctx = activity.applicationContext

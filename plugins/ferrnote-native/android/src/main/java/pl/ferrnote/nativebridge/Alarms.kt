@@ -70,6 +70,22 @@ object Alarms {
 
     fun channelId(sound: String) = CHANNEL_PREFIX + (if (SOUNDS.containsKey(sound)) sound else "krysztal")
 
+    /** Zmiana języka: te same kanały, nowe nazwy (dźwięk i ważność zostają). */
+    fun renameChannels(ctx: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        nm.getNotificationChannel(CHANNEL_SILENT)?.let {
+            it.name = Lang.t(ctx, "Ciche przypomnienia", "Silent reminders")
+            it.description = Lang.t(ctx, "Przypomnienia Ferrnote bez dzwonka", "Ferrnote reminders without a ringtone")
+            nm.createNotificationChannel(it)
+        }
+        for (s in SOUNDS.keys) nm.getNotificationChannel(channelId(s))?.let {
+            it.name = Lang.t(ctx, "Dzwonek: ${SOUND_NAMES[s]}", "Ringtone: ${SOUND_NAMES[s]}")
+            it.description = Lang.t(ctx, "Przypomnienia Ferrnote z dźwiękiem ${SOUND_NAMES[s]}", "Ferrnote reminders with the ${SOUND_NAMES[s]} sound")
+            nm.createNotificationChannel(it)
+        }
+    }
+
     fun ensureChannels(ctx: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
@@ -78,8 +94,8 @@ object Alarms {
             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
             .build()
         if (nm.getNotificationChannel(CHANNEL_SILENT) == null) {
-            val ch = NotificationChannel(CHANNEL_SILENT, "Ciche przypomnienia", NotificationManager.IMPORTANCE_DEFAULT)
-            ch.description = "Przypomnienia Ferrnote bez dzwonka"
+            val ch = NotificationChannel(CHANNEL_SILENT, Lang.t(ctx, "Ciche przypomnienia", "Silent reminders"), NotificationManager.IMPORTANCE_DEFAULT)
+            ch.description = Lang.t(ctx, "Przypomnienia Ferrnote bez dzwonka", "Ferrnote reminders without a ringtone")
             ch.setSound(null, null)
             ch.enableVibration(false)
             nm.createNotificationChannel(ch)
@@ -87,8 +103,8 @@ object Alarms {
         for (s in SOUNDS.keys) {
             val id = channelId(s)
             if (nm.getNotificationChannel(id) != null) continue
-            val ch = NotificationChannel(id, "Dzwonek: ${SOUND_NAMES[s]}", NotificationManager.IMPORTANCE_HIGH)
-            ch.description = "Przypomnienia Ferrnote z dźwiękiem ${SOUND_NAMES[s]}"
+            val ch = NotificationChannel(id, Lang.t(ctx, "Dzwonek: ${SOUND_NAMES[s]}", "Ringtone: ${SOUND_NAMES[s]}"), NotificationManager.IMPORTANCE_HIGH)
+            ch.description = Lang.t(ctx, "Przypomnienia Ferrnote z dźwiękiem ${SOUND_NAMES[s]}", "Ferrnote reminders with the ${SOUND_NAMES[s]} sound")
             ch.enableVibration(true)
             ch.vibrationPattern = longArrayOf(0, 450, 250, 450)
             ch.lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -241,7 +257,7 @@ object Alarms {
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                 .setContentIntent(contentPi)
                 .setAutoCancel(true)
-                .addAction(0, "Odłóż ${snoozeMinutes(ctx)} min", snoozePi)
+                .addAction(0, Lang.t(ctx, "Odłóż ${snoozeMinutes(ctx)} min", "Snooze ${snoozeMinutes(ctx)} min"), snoozePi)
                 .build()
             ctx.getSystemService(NotificationManager::class.java)?.notify(notifId, quiet)
             return
@@ -261,8 +277,8 @@ object Alarms {
             .setAutoCancel(true)
             .setOngoing(true)
             .setTimeoutAfter(10 * 60_000L)
-            .addAction(0, "Odłóż ${snoozeMinutes(ctx)} min", snoozePi)
-            .addAction(0, "Wyłącz", dismissPi)
+            .addAction(0, Lang.t(ctx, "Odłóż ${snoozeMinutes(ctx)} min", "Snooze ${snoozeMinutes(ctx)} min"), snoozePi)
+            .addAction(0, Lang.t(ctx, "Wyłącz", "Turn off"), dismissPi)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             b.setSound(soundUri(ctx, sound), android.media.AudioManager.STREAM_ALARM)
             b.setVibrate(longArrayOf(0, 450, 250, 450))

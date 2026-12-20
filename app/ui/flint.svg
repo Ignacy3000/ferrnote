@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <clipPath id="tile"><rect width="512" height="512" rx="116"/></clipPath>
+    <radialGradient id="bgP" cx="0.1" cy="0.06" r="0.78"><stop offset="0" stop-color="#6d28d9"/><stop offset="1" stop-color="#6d28d9" stop-opacity="0"/></radialGradient>
+    <radialGradient id="bgR" cx="0.94" cy="0.96" r="0.72"><stop offset="0" stop-color="#be123c"/><stop offset="1" stop-color="#be123c" stop-opacity="0"/></radialGradient>
+    <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#ec4899" stop-opacity=".5"/><stop offset="1" stop-color="#c026d3" stop-opacity="0"/></radialGradient>
+    <linearGradient id="hi" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fde2f0"/><stop offset="1" stop-color="#f9a8d4"/></linearGradient>
+    <linearGradient id="pk" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f472b6"/><stop offset="1" stop-color="#e11d48"/></linearGradient>
+    <linearGradient id="rd" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e11d48"/><stop offset="1" stop-color="#881337"/></linearGradient>
+    <linearGradient id="mg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#d946ef"/><stop offset="1" stop-color="#a21caf"/></linearGradient>
+    <linearGradient id="vi" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a855f7"/><stop offset="1" stop-color="#5b21b6"/></linearGradient>
+    <linearGradient id="dk" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6d28d9"/><stop offset="1" stop-color="#3b0a52"/></linearGradient>
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="16"/></filter>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="5"/></filter>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="#0d0711"/>
+    <rect width="512" height="512" fill="url(#bgP)"/>
+    <rect width="512" height="512" fill="url(#bgR)"/>
+    <circle cx="262" cy="282" r="200" fill="url(#halo)"/>
+  </g>
+  <!-- poświata kamienia -->
+  <polygon points="132,304 164,214 236,160 330,148 388,210 378,302 316,374 206,388" fill="#ec4899" opacity=".6" filter="url(#glow)"/>
+  <!-- odłupany krzemień: nieregularne fasety -->
+  <g stroke="#ffe4f1" stroke-opacity=".5" stroke-width="2.5" stroke-linejoin="round">
+    <polygon points="164,214 236,160 254,236" fill="url(#pk)"/>
+    <polygon points="236,160 330,148 254,236" fill="url(#hi)"/>
+    <polygon points="330,148 388,210 302,298 254,236" fill="url(#pk)"/>
+    <polygon points="388,210 378,302 302,298" fill="url(#rd)"/>
+    <polygon points="378,302 316,374 302,298" fill="url(#mg)"/>
+    <polygon points="316,374 206,388 212,318 302,298" fill="url(#vi)"/>
+    <polygon points="206,388 132,304 212,318" fill="url(#dk)"/>
+    <polygon points="132,304 164,214 254,236 212,318" fill="url(#mg)"/>
+    <polygon points="254,236 302,298 212,318" fill="url(#vi)"/>
+  </g>
+  <!-- jasna krawędź, o którą krzesze się iskry -->
+  <polyline points="164,214 236,160 330,148 388,210" fill="none" stroke="#fff" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" opacity=".55" filter="url(#soft)"/>
+  <polyline points="164,214 236,160 330,148 388,210" fill="none" stroke="#fff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- błysk w miejscu uderzenia -->
+  <circle cx="330" cy="148" r="22" fill="#fff" opacity=".6" filter="url(#soft)"/>
+  <path d="M330 120 Q333 145 358 148 Q333 151 330 176 Q327 151 302 148 Q327 145 330 120Z" fill="#fff"/>
+  <!-- lecące iskry -->
+  <g stroke="#fff" stroke-linecap="round" fill="none">
+    <path d="M352 128 L392 92" stroke-width="5" opacity=".9"/>
+    <path d="M360 146 L414 136" stroke-width="4" opacity=".75"/>
+    <path d="M338 120 L350 76" stroke-width="3.5" opacity=".7"/>
+  </g>
+  <g fill="#fff">
+    <path d="M416 62 Q419 84 441 87 Q419 90 416 112 Q413 90 391 87 Q413 84 416 62Z"/>
+    <circle cx="430" cy="140" r="4.5" opacity=".85"/>
+    <circle cx="356" cy="62" r="4" opacity=".8"/>
+    <path d="M108 116 Q110 130 124 132 Q110 134 108 148 Q106 134 92 132 Q106 130 108 116Z" opacity=".7"/>
+    <circle cx="424" cy="404" r="3.5" opacity=".55"/>
+  </g>
+</svg>
