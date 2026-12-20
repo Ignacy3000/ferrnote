@@ -1007,6 +1007,19 @@ fn save_profile(app: AppHandle, st: State<'_, AppState>, nick: String, avatar: S
     Ok(st.snapshot())
 }
 
+/// Ekran startowy Flint Studio: włączony / wyłączony (wspólne dla konta).
+#[tauri::command]
+fn save_splash(app: AppHandle, st: State<'_, AppState>, on: bool) -> Result<Snapshot, String> {
+    {
+        let mut db = st.db.lock().unwrap();
+        db.profile.no_splash = !on;
+        db.profile.stamp = now_ms();
+        st.save(&db)?;
+    }
+    after_data_change(&app, true);
+    Ok(st.snapshot())
+}
+
 /// Otwiera w przeglądarce stronę Flint Studio / aplikacji (tylko repozytoria Ignacy3000 na GitHubie).
 #[tauri::command]
 fn open_link(app: AppHandle, url: String) -> Result<(), String> {
@@ -1755,6 +1768,7 @@ pub fn run() {
             save_theme,
             save_fx,
             open_link,
+            save_splash,
             weather,
             sound_wave,
             save_sound,

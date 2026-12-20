@@ -146,7 +146,7 @@
     "Wyłącz wszystko": "Turn all off",
 
     // ── Flint Studio
-    "O aplikacji": "About", "od Flint Studio": "by Flint Studio", "Inne aplikacje Flint Studio": "Other Flint Studio apps",
+    "O aplikacji": "About", "Ekran startowy Flint Studio": "Flint Studio splash screen", "Logo przy uruchomieniu · wspólne dla konta": "Logo at startup · shared by the account", "od Flint Studio": "by Flint Studio", "Inne aplikacje Flint Studio": "Other Flint Studio apps",
     "Szklane powiadomienia dla Windowsa": "Glass notifications for Windows", "Szybkie wycinanie ekranu": "Fast screen snipping", "Kod na GitHubie": "Code on GitHub",
   };
 

@@ -401,7 +401,7 @@ async function librusRefresh() {
 function flintSplash() {
   if (S.splashed) return;
   S.splashed = true;
-  if (S.db?.settings?.reduce_motion || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  if (S.db?.profile?.no_splash || S.db?.settings?.reduce_motion || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const el = document.createElement("div");
   el.className = "flint-splash";
   el.innerHTML = `<div class="fs-in"><img src="flint.svg" alt=""><b>Flint Studio</b><small translate="no">Ferrnote</small></div>`;
@@ -1291,6 +1291,7 @@ VIEWS.settings = async () => {
         ${android ? "" : sw("close_to_tray", "Zamykaj do zasobnika", "Krzyżyk chowa okno, dzwonki dalej działają")}
         ${android ? "" : sw("notifications", "Powiadomienia Windows", "Dymek w rogu ekranu przy każdym przypomnieniu")}
         ${sw("reduce_motion", "Ogranicz animacje", "Wyłącza przejścia i ruch w tle")}
+        <div class="row"><div class="lbl"><b>Ekran startowy Flint Studio</b><small>Logo przy uruchomieniu · wspólne dla konta</small></div><label class="switch"><input type="checkbox" id="splashSw" ${(S.db.profile || {}).no_splash ? "" : "checked"}><span></span></label></div>
         ${android ? `<div class="row"><div class="lbl"><b>Uprawnienia</b><small>Powiadomienia i dokładne budziki</small></div><button class="btn sm" id="perm">Sprawdź</button></div>` : ""}
       </div>
       <div class="card" style="--i:2"><h3><span class="dot"></span>Dzwonek</h3>
@@ -1365,6 +1366,10 @@ VIEWS.settings = async () => {
       $("#perm", el)?.addEventListener("click", () => api("android_setup", { force: true }));
       bindGoogle(el);
       bindLibrus(el);
+      $("#splashSw", el)?.addEventListener("change", async (e) => {
+        S.db.profile = { ...(S.db.profile || {}), no_splash: !e.target.checked };
+        try { apply(await api("save_splash", { on: e.target.checked })); toast("Zapisano ustawienia"); } catch (err) { toast(String(err)); }
+      });
       $$("[data-link]", el).forEach((b) => b.addEventListener("click", () => api("open_link", { url: b.dataset.link }).catch((e) => toast(String(e)))));
       const saveTheme = async (theme, mode) => {
         applyTheme(theme, mode);

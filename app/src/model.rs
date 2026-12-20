@@ -229,6 +229,9 @@ pub struct Profile {
     /// intensywność efektu 0..1 (0 = domyślna 0.5)
     #[serde(default)]
     pub fx_level: f32,
+    /// wyłączony ekran startowy Flint Studio (wspólne dla konta)
+    #[serde(default)]
+    pub no_splash: bool,
 }
 
 /// Okazje, przy których warto pomyśleć o prezencie (miesiąc, dzień, nazwa).
@@ -533,6 +536,9 @@ impl Db {
                 // starsza wersja aplikacji zgubiła motyw przy tym samym znaczniku – uzupełnij
                 self.profile.theme = p.theme.clone();
                 self.profile.mode = p.mode.clone();
+            }
+            if p.stamp == self.profile.stamp && p.no_splash && !self.profile.no_splash {
+                self.profile.no_splash = true;
             }
             if p.stamp == self.profile.stamp && self.profile.fx.is_empty() && !p.fx.is_empty() {
                 self.profile.fx = p.fx.clone();

@@ -1,6 +1,6 @@
 [package]
 name = "ferrnote"
-version = "1.12.1"
+version = "1.12.2"
 description = "Ferrnote – notatki, kalendarz i dzwonki"
 edition = "2021"
 
