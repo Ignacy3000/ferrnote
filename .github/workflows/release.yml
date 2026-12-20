@@ -144,6 +144,7 @@ jobs:
                 --arg lurl "$BASE/FerrnoteLauncher.exe" --arg lsha "$(sha256sum dist/FerrnoteLauncher.exe | cut -d' ' -f1)" \
                 '{version:$v, url:$url, sha256:$sha, apk_url:$apk, apk_sha256:$apksha, launcher_url:$lurl, launcher_sha256:$lsha, notes:$notes}' > dist/latest.json
           cat dist/latest.json
+          printf 'NOTES=%s\n' "$(printf '%s' "$NOTES" | sed 's/^[0-9.]*: *//')" >> $GITHUB_ENV
           # stałe nazwy – linki „zawsze najnowsza wersja” (releases/latest/download/...)
           cp "$APK" dist/Ferrnote.apk
           cp dist/Ferrnote-Setup-*.exe dist/Ferrnote-Setup.exe
@@ -152,6 +153,7 @@ jobs:
           tag_name: ${{ env.TAG }}
           target_commitish: ${{ github.sha }}
           name: Ferrnote ${{ env.TAG }}
+          body: ${{ env.NOTES }}
           make_latest: true
           files: |
             dist/Ferrnote-Setup-*.exe
