@@ -144,6 +144,9 @@ jobs:
                 --arg lurl "$BASE/FerrnoteLauncher.exe" --arg lsha "$(sha256sum dist/FerrnoteLauncher.exe | cut -d' ' -f1)" \
                 '{version:$v, url:$url, sha256:$sha, apk_url:$apk, apk_sha256:$apksha, launcher_url:$lurl, launcher_sha256:$lsha, notes:$notes}' > dist/latest.json
           cat dist/latest.json
+          # stałe nazwy – linki „zawsze najnowsza wersja” (releases/latest/download/...)
+          cp "$APK" dist/Ferrnote.apk
+          cp dist/Ferrnote-Setup-*.exe dist/Ferrnote-Setup.exe
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}
@@ -154,5 +157,6 @@ jobs:
             dist/Ferrnote-Setup-*.exe
             dist/Ferrnote.exe
             dist/FerrnoteLauncher.exe
+            dist/Ferrnote-Setup.exe
             dist/*.apk
             dist/latest.json
